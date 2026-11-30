@@ -129,7 +129,8 @@ namespace G4.Services.Domain.V4.Recordings
         /// <remarks>
         /// The Hub forwards the object unchanged through the recorder's <c>SetRecorderOptions</c> hub method, so the
         /// recorder owns the contract, for example <c>{ "target": "Hover", "frame": { "enabled": true },
-        /// "assertions": { "enabled": true, "waitMilliseconds": 1500 } }</c>. A recorder without the method ignores it.
+        /// "assertions": { "enabled": true, "waitMilliseconds": 1500 },
+        /// "waits": { "enabled": true, "timeoutMilliseconds": 10000 } }</c>. A recorder without the method ignores it.
         /// </remarks>
         public JsonObject Options { get; set; }
 

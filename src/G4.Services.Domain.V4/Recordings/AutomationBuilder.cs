@@ -289,55 +289,6 @@ namespace G4.Services.Domain.V4.Recordings
         // Absent nodes resolve to an empty string; a present non-string node throws InvalidOperationException.
         private static string GetText(JsonNode value) => value?.GetValue<string>() ?? "";
 
-        // Maps a recorded assertion to a G4 assertion rule. The plugin is the recorder's event name, so the recorder's
-        // configuration owns the vocabulary, and the argument carries --Condition, --Operator and --Expected, each
-        // left out when the recorder sent none. The rule targets the asserted element in every capture mode,
-        // Coordinate included, because an assertion reads an element and has no screen-point form. --Expected is
-        // written as plain text: a value that holds whitespace followed by "--" breaks the argument until the Assert
-        // plugin accepts a Base64 expected value.
-        private static JsonObject NewAssertionRule(JsonObject model)
-        {
-            // Read the assertion fields; a missing or non-text field reads as absent.
-            var value = model["value"];
-            var condition = ResolveText(value: value?["condition"]);
-            var assertOperator = ResolveText(value: value?["operator"]);
-            var attribute = ResolveText(value: value?["attribute"]);
-
-            // Collect the argument parts in the plugin's order; an empty expected value is kept, because the user
-            // can assert empty text, while a missing one is left out.
-            var parameters = new List<string>();
-            if (condition.Length > 0)
-            {
-                parameters.Add(item: "--Condition:" + condition);
-            }
-
-            if (assertOperator.Length > 0)
-            {
-                parameters.Add(item: "--Operator:" + assertOperator);
-            }
-
-            if (value?["expected"] is JsonValue expected && expected.TryGetValue(out string expectedText))
-            {
-                parameters.Add(item: "--Expected:" + expectedText);
-            }
-
-            // Name the plugin after the event, falling back to Assert for a recorder that sent no name.
-            var eventName = ResolveText(value: model["event"]);
-            var rule = NewRule(plugin: eventName.Length > 0 ? eventName : "Assert", model);
-            rule["argument"] = "{{$ " + string.Join(separator: ' ', values: parameters) + "}}";
-
-            // Target the asserted element, and the attribute the condition reads when there is one.
-            SetLocator(rule, locator: ResolveChainLocator(chain: model["chain"]));
-            if (attribute.Length > 0)
-            {
-                rule["onAttribute"] = attribute;
-            }
-
-            // UIA paths run root-first, so the element name search starts from the far end.
-            SetElementName(rule, model, targetFirst: false);
-            return rule;
-        }
-
         // Maps Chromium's already-resolved plugin names while preserving each event family's argument contract.
         // Unknown event names pass through as element actions, so new extension plugins keep their locator unchanged.
         private static JsonObject NewChromiumRule(JsonObject model)
@@ -721,6 +672,69 @@ namespace G4.Services.Domain.V4.Recordings
             return rule;
         }
 
+        // Maps a recorded assertion or wait to a G4 rule. The plugin is the recorder's event name, so the recorder's
+        // configuration owns the vocabulary; a recorder that sent no name gets Assert for an assertion and WaitFlow
+        // for a wait. The argument carries --Condition, --Operator and --Expected, each left out when the recorder
+        // sent none, and a wait adds --Timeout when its timeout is a positive number; without one the plugin uses the
+        // flow's search timeout. The rule targets the element in every capture mode, Coordinate included, because a
+        // step reads an element and has no screen-point form. --Expected is written as plain text: a value that holds
+        // whitespace followed by "--" breaks the argument until the plugins accept a Base64 expected value
+        // (g4-api/g4-plugins#146).
+        private static JsonObject NewStepRule(JsonObject model)
+        {
+            // Read the step fields; a missing or non-text field reads as absent.
+            var value = model["value"];
+            var type = GetText(value: model["type"]);
+            var isWait = type.Equals(value: "Wait", comparisonType: StringComparison.OrdinalIgnoreCase);
+            var condition = ResolveText(value: value?["condition"]);
+            var assertOperator = ResolveText(value: value?["operator"]);
+            var attribute = ResolveText(value: value?["attribute"]);
+
+            // Collect the argument parts in the plugin's order; an empty expected value is kept, because the user
+            // can assert empty text, while a missing one is left out.
+            var parameters = new List<string>();
+            if (condition.Length > 0)
+            {
+                parameters.Add(item: "--Condition:" + condition);
+            }
+
+            if (assertOperator.Length > 0)
+            {
+                parameters.Add(item: "--Operator:" + assertOperator);
+            }
+
+            if (value?["expected"] is JsonValue expected && expected.TryGetValue(out string expectedText))
+            {
+                parameters.Add(item: "--Expected:" + expectedText);
+            }
+
+            // Add the wait timeout last, as whole milliseconds; an assertion never carries one, and a missing or
+            // non-positive timeout leaves the plugin default in place.
+            var timeout = Math.Floor(d: GetNumber(value: value?["timeoutMilliseconds"]));
+            if (isWait && timeout > 0)
+            {
+                parameters.Add(item: "--Timeout:" + timeout.ToString(provider: CultureInfo.InvariantCulture));
+            }
+
+            // Name the plugin after the event, falling back to the plugin of the step type for a recorder that sent
+            // no name.
+            var eventName = ResolveText(value: model["event"]);
+            var fallbackPlugin = isWait ? "WaitFlow" : "Assert";
+            var rule = NewRule(plugin: eventName.Length > 0 ? eventName : fallbackPlugin, model);
+            rule["argument"] = "{{$ " + string.Join(separator: ' ', values: parameters) + "}}";
+
+            // Target the element, and the attribute the condition reads when there is one.
+            SetLocator(rule, locator: ResolveChainLocator(chain: model["chain"]));
+            if (attribute.Length > 0)
+            {
+                rule["onAttribute"] = attribute;
+            }
+
+            // UIA paths run root-first, so the element name search starts from the far end.
+            SetElementName(rule, model, targetFirst: false);
+            return rule;
+        }
+
         // Inserts waits only for gaps above the threshold and caps each duration, matching the existing exporter.
         // Returns a new list; the input rules are reused by reference and never reordered.
         private static List<JsonObject> NewTimedRules(List<JsonObject> rules, ThinkTimeModel timing)
@@ -881,12 +895,12 @@ namespace G4.Services.Domain.V4.Recordings
                     continue;
                 }
 
-                // Assertions become one assertion rule each. The check runs before the release filter, which drops
+                // Assertions and waits become one rule each. The check runs before the release filter, which drops
                 // every event whose name lacks "up". A text run already ended at this event, because runs absorb
-                // keyboard events only, so the assertion keeps its place between the actions around it.
-                if (TestAssertionEvent(model: item.Model))
+                // keyboard events only, so the step keeps its place between the actions around it.
+                if (TestStepEvent(model: item.Model))
                 {
-                    rules.Add(item: NewAssertionRule(model: item.Model));
+                    rules.Add(item: NewStepRule(model: item.Model));
                     continue;
                 }
 
@@ -1310,11 +1324,6 @@ namespace G4.Services.Domain.V4.Recordings
             return !isNestedExpression && !ArgumentBreakPattern.IsMatch(input: value);
         }
 
-        // Tests whether an event is a recorded assertion, by its type, so a recorder can name the event freely.
-        private static bool TestAssertionEvent(JsonObject model) => GetText(value: model["type"]).Equals(
-            value: "Assertion",
-            comparisonType: StringComparison.OrdinalIgnoreCase);
-
         // Tests whether an event carries a non-empty element chain.
         private static bool TestChain(JsonObject model) => model["chain"]?["path"] is JsonArray { Count: > 0 };
 
@@ -1387,6 +1396,17 @@ namespace G4.Services.Domain.V4.Recordings
         private static bool TestNumber(JsonNode value)
         {
             return value is JsonValue number && number.GetValueKind() == JsonValueKind.Number;
+        }
+
+        // Tests whether an event is a recorded assertion or wait, by its type, so a recorder can name the event freely.
+        private static bool TestStepEvent(JsonObject model)
+        {
+            // Compare the type without regard to case; an event without a type is input, never a step.
+            const StringComparison Comparison = StringComparison.OrdinalIgnoreCase;
+            var type = GetText(value: model["type"]);
+            var isAssertion = type.Equals(value: "Assertion", comparisonType: Comparison);
+            var isWait = type.Equals(value: "Wait", comparisonType: Comparison);
+            return isAssertion || isWait;
         }
 
         // Tests whether a path node carries the recorder's trigger flag as a JSON true.
