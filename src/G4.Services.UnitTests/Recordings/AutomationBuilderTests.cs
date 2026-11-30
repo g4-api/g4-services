@@ -1202,6 +1202,163 @@ namespace G4.Services.UnitTests.Recordings
             Assert.AreEqual(expected: "InvokeUser32Click", actual: rules[1]["pluginName"].GetValue<string>());
         }
 
+        [TestMethod(DisplayName = "Verify a recorded assertion becomes an assertion rule named after the event, " +
+            "with condition, operator and expected value, on the asserted element.")]
+        public void UiaAssertionRuleTest()
+        {
+            // Arrange: an assertion as the UIA recorder broadcasts it, with the live value it read.
+            var value = new JsonObject
+            {
+                ["condition"] = "ElementText",
+                ["operator"] = "Equal",
+                ["expected"] = "Saved",
+                ["actual"] = "Saved"
+            };
+
+            // Act: convert the capture in user32 mode.
+            var rule = NewUiaRules(events: [NewAssertionEvent(timestamp: 1, value)], mode: "user32")[0];
+
+            // Assert: the plugin is the event name, the argument carries the three parts, and no attribute is set.
+            var expected = "{{$ --Condition:ElementText --Operator:Equal --Expected:Saved}}";
+            Assert.AreEqual(expected: "Assert", actual: rule["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: expected, actual: rule["argument"].GetValue<string>());
+            Assert.AreEqual(expected: "//Text[@Name='Status']", actual: rule["onElement"].GetValue<string>());
+            Assert.IsNull(rule["onAttribute"]);
+            Assert.AreEqual(expected: "Status", actual: rule["capabilities"]["elementName"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify an assertion without operator and expected value writes only its " +
+            "condition, while an empty expected value is kept.")]
+        public void UiaAssertionPartsTest()
+        {
+            // Arrange: an existence check, which takes no operator and no expected value, and an empty-text check.
+            var exists = NewAssertionEvent(timestamp: 1, value: new JsonObject { ["condition"] = "ElementExists" });
+            var emptyValue = new JsonObject { ["condition"] = "ElementText", ["operator"] = "Equal", ["expected"] = "" };
+            var empty = NewAssertionEvent(timestamp: 2, value: emptyValue);
+
+            // Act: convert both assertions.
+            var rules = NewUiaRules(events: [exists, empty], mode: "user32");
+
+            // Assert: absent parts are left out, and an empty expected value stays in the argument.
+            Assert.AreEqual(expected: "{{$ --Condition:ElementExists}}", actual: rules[0]["argument"].GetValue<string>());
+            var emptyArgument = "{{$ --Condition:ElementText --Operator:Equal --Expected:}}";
+            Assert.AreEqual(expected: emptyArgument, actual: rules[1]["argument"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify an attribute assertion targets the named attribute.")]
+        public void UiaAssertionAttributeTest()
+        {
+            // Arrange: an attribute assertion with a renamed event, as a recorder configured for another client sends.
+            var value = new JsonObject
+            {
+                ["condition"] = "ElementAttribute",
+                ["operator"] = "Match",
+                ["expected"] = "^Status",
+                ["attribute"] = "AutomationId"
+            };
+            var assertion = NewAssertionEvent(timestamp: 1, value);
+            assertion["event"] = "Check";
+
+            // Act: convert the capture in user32 mode.
+            var rule = NewUiaRules(events: [assertion], mode: "user32")[0];
+
+            // Assert: the rule names the event as the plugin and reads the attribute.
+            Assert.AreEqual(expected: "Check", actual: rule["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: "AutomationId", actual: rule["onAttribute"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify an assertion between typed characters ends the text run and keeps its place.")]
+        public void UiaAssertionTextRunOrderTest()
+        {
+            // Arrange: type "ab", assert, then type "c" into the same element.
+            var assertionValue = new JsonObject { ["condition"] = "ElementText", ["operator"] = "Equal", ["expected"] = "ab" };
+            var events = new[]
+            {
+                NewKeyEvent(eventName: "Key Down", timestamp: 1, key: "a", virtualKey: 0x41),
+                NewKeyEvent(eventName: "Key Up", timestamp: 2, key: "a", virtualKey: 0x41),
+                NewKeyEvent(eventName: "Key Down", timestamp: 3, key: "b", virtualKey: 0x42),
+                NewKeyEvent(eventName: "Key Up", timestamp: 4, key: "b", virtualKey: 0x42),
+                NewAssertionEvent(timestamp: 5, value: assertionValue),
+                NewKeyEvent(eventName: "Key Down", timestamp: 6, key: "c", virtualKey: 0x43),
+                NewKeyEvent(eventName: "Key Up", timestamp: 7, key: "c", virtualKey: 0x43)
+            };
+
+            // Act: convert the stream.
+            var rules = NewUiaRules(events);
+
+            // Assert: the text before the assertion, the assertion, and the text after it, in that order.
+            Assert.HasCount(expected: 3, collection: rules);
+            Assert.AreEqual(expected: "{{$ --Keys:ab}}", actual: rules[0]["argument"].GetValue<string>());
+            Assert.AreEqual(expected: "Assert", actual: rules[1]["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: "{{$ --Keys:c}}", actual: rules[2]["argument"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify an assertion targets its element in every capture mode, Coordinate included.")]
+        #region *** Data Set ***
+        [DataRow("standard")]
+        [DataRow("user32")]
+        [DataRow("coordinate")]
+        #endregion
+        public void UiaAssertionCaptureModeTest(string mode)
+        {
+            // Arrange: an existence check.
+            var assertion = NewAssertionEvent(timestamp: 1, value: new JsonObject { ["condition"] = "ElementExists" });
+
+            // Act: convert the capture in the given mode.
+            var rule = NewUiaRules(events: [assertion], mode)[0];
+
+            // Assert: the element locator is kept, because an assertion has no screen-point form.
+            Assert.AreEqual(expected: "//Text[@Name='Status']", actual: rule["onElement"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify an assertion on an excluded window is dropped like any other event.")]
+        public void UiaAssertionExcludedWindowTest()
+        {
+            // Arrange: an assertion on an element owned by an excluded process, followed by one that is kept.
+            var excluded = NewAssertionEvent(timestamp: 1, value: new JsonObject { ["condition"] = "ElementExists" });
+            excluded["chain"]["path"][0]["processId"] = 4242;
+            var kept = NewAssertionEvent(timestamp: 2, value: new JsonObject { ["condition"] = "ElementExists" });
+            var options = new RecorderModel
+            {
+                BaseUrl = "http://localhost:9955",
+                Mode = "user32",
+                DriverParameters = new Dictionary<string, object> { ["driver"] = "UiaDriver" }
+            };
+
+            // Act: convert the capture with the first process excluded.
+            var recording = AutomationBuilder.NewRecording(
+                authentication: new RecordingAuthenticationModel { Token = "" },
+                captures: [new RecorderCapture(Options: options, Events: [excluded, kept])],
+                excludedProcessIds: [4242],
+                excludedWindowTitles: []);
+            var rules = recording.Automation["stages"][0]["jobs"][0]["rules"].AsArray();
+
+            // Assert: one assertion and the closing action remain.
+            Assert.HasCount(expected: 2, collection: rules);
+            Assert.AreEqual(expected: "Assert", actual: rules[0]["pluginName"].GetValue<string>());
+        }
+
+        // Creates one assertion as the UIA recorder broadcasts it: type Assertion, event Assert, and a chain whose
+        // root-first path ends with the asserted status text.
+        private static JsonObject NewAssertionEvent(long timestamp, JsonObject value)
+        {
+            // Arrange: describe the asserted element and wrap the assertion value in the recorder event shape.
+            var trigger = new JsonObject { ["name"] = "Status", ["isTriggerElement"] = true, ["processId"] = 100 };
+            return new JsonObject
+            {
+                ["event"] = "Assert",
+                ["type"] = "Assertion",
+                ["timestamp"] = timestamp,
+                ["machineName"] = "fixture-machine",
+                ["value"] = value,
+                ["chain"] = new JsonObject
+                {
+                    ["locator"] = "//Text[@Name='Status']",
+                    ["path"] = new JsonArray(trigger)
+                }
+            };
+        }
+
         // Converts one Chromium capture and returns its rules without the trailing CloseBrowser action.
         private static List<JsonNode> NewChromiumRules(JsonObject[] events)
         {

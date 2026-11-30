@@ -218,6 +218,77 @@ namespace G4.Services.UnitTests.Recordings
             Assert.AreEqual(expected: expected, actual: model.ToJsonString());
         }
 
+        [TestMethod(DisplayName = "Verify the overlay options are forwarded to the recorder unchanged when the " +
+            "connection opens.")]
+        public async Task OptionsForwardedTestAsync()
+        {
+            // Arrange: a UIA recorder and a request that overrides the target and the wait.
+            await using var recorder = await TestRecorderServer.NewAsync();
+            var options = NewUiaOptions(recorder.BaseUrl);
+            options.Options = new JsonObject
+            {
+                ["target"] = "Focused",
+                ["assertions"] = new JsonObject { ["waitMilliseconds"] = 900 }
+            };
+            var expected = options.Options.ToJsonString();
+
+            // Act: open the connection.
+            await using var connection = new RecorderConnection(options);
+            await connection.StartAsync(cancellationToken: TestContext.CancellationToken);
+
+            // Assert: the recorder received the exact object and the connection is healthy.
+            Assert.AreEqual(expected: expected, actual: recorder.State.Options?.ToJsonString());
+            Assert.IsNull(connection.GetStatus().Error);
+        }
+
+        [TestMethod(DisplayName = "Verify no options call is made without options, and a recorder without the " +
+            "options method still records.")]
+        public async Task OptionsAbsentAndLegacyTestAsync()
+        {
+            // Arrange: a current recorder without options in the request, and a legacy recorder with options.
+            await using var current = await TestRecorderServer.NewAsync();
+            await using var legacy = await TestRecorderServer.NewAsync(isLegacy: true);
+            var legacyOptions = NewUiaOptions(legacy.BaseUrl);
+            legacyOptions.Options = new JsonObject { ["target"] = "Hover" };
+
+            // Act: open both connections.
+            await using var currentConnection = new RecorderConnection(NewUiaOptions(current.BaseUrl));
+            await currentConnection.StartAsync(cancellationToken: TestContext.CancellationToken);
+            await using var legacyConnection = new RecorderConnection(legacyOptions);
+            await legacyConnection.StartAsync(cancellationToken: TestContext.CancellationToken);
+
+            // Assert: nothing is sent without options, and the legacy recorder stays connected without an error.
+            Assert.IsNull(current.State.Options);
+            Assert.IsNull(legacyConnection.GetStatus().Error);
+            Assert.IsTrue(legacyConnection.GetStatus().Connected);
+        }
+
+        [TestMethod(DisplayName = "Verify an option the recorder rejects is reported on the connection.")]
+        public async Task OptionsRejectedTestAsync()
+        {
+            // Arrange: a request with a target the recorder does not know.
+            await using var recorder = await TestRecorderServer.NewAsync();
+            var options = NewUiaOptions(recorder.BaseUrl);
+            options.Options = new JsonObject { ["target"] = "Pointer" };
+
+            // Act: open the connection.
+            await using var connection = new RecorderConnection(options);
+            await connection.StartAsync(cancellationToken: TestContext.CancellationToken);
+
+            // Assert: the rejection reaches the status, so the client sees why the recorder failed to start.
+            Assert.Contains(substring: "Pointer", value: connection.GetStatus().Error);
+        }
+
+        // Creates the request settings of a UIA recorder at the given endpoint.
+        private static RecorderModel NewUiaOptions(string baseUrl)
+        {
+            return new RecorderModel
+            {
+                BaseUrl = baseUrl,
+                DriverParameters = new Dictionary<string, object> { ["driver"] = "UiaDriver" }
+            };
+        }
+
         // Creates the amendment the Chromium recorder broadcasts after it re-tests an element's locators: a stronger
         // chain locator, one replacement candidate, and the new strength.
         private static JsonObject NewAmendment(string locatorId)

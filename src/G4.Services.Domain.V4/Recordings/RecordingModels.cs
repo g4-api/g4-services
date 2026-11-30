@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace G4.Services.Domain.V4.Recordings
@@ -120,6 +121,17 @@ namespace G4.Services.Domain.V4.Recordings
         /// Gets or sets the UIA playback mode; Chromium uses standard mode.
         /// </summary>
         public string Mode { get; set; } = CaptureModes.Standard;
+
+        /// <summary>
+        /// Gets or sets the recorder overlay options sent to the recorder when the connection opens, or null to keep
+        /// the recorder's own configuration.
+        /// </summary>
+        /// <remarks>
+        /// The Hub forwards the object unchanged through the recorder's <c>SetRecorderOptions</c> hub method, so the
+        /// recorder owns the contract, for example <c>{ "target": "Hover", "frame": { "enabled": true },
+        /// "assertions": { "enabled": true, "waitMilliseconds": 1500 } }</c>. A recorder without the method ignores it.
+        /// </remarks>
+        public JsonObject Options { get; set; }
 
         /// <summary>
         /// Gets or sets the endpoint port as a JSON number or string; null is valid when BaseUrl supplies the origin.

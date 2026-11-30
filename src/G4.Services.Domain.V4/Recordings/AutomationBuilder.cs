@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -288,6 +288,55 @@ namespace G4.Services.Domain.V4.Recordings
         // Optional string fields are absent on value-only actions and some desktop element chains.
         // Absent nodes resolve to an empty string; a present non-string node throws InvalidOperationException.
         private static string GetText(JsonNode value) => value?.GetValue<string>() ?? "";
+
+        // Maps a recorded assertion to a G4 assertion rule. The plugin is the recorder's event name, so the recorder's
+        // configuration owns the vocabulary, and the argument carries --Condition, --Operator and --Expected, each
+        // left out when the recorder sent none. The rule targets the asserted element in every capture mode,
+        // Coordinate included, because an assertion reads an element and has no screen-point form. --Expected is
+        // written as plain text: a value that holds whitespace followed by "--" breaks the argument until the Assert
+        // plugin accepts a Base64 expected value.
+        private static JsonObject NewAssertionRule(JsonObject model)
+        {
+            // Read the assertion fields; a missing or non-text field reads as absent.
+            var value = model["value"];
+            var condition = ResolveText(value: value?["condition"]);
+            var assertOperator = ResolveText(value: value?["operator"]);
+            var attribute = ResolveText(value: value?["attribute"]);
+
+            // Collect the argument parts in the plugin's order; an empty expected value is kept, because the user
+            // can assert empty text, while a missing one is left out.
+            var parameters = new List<string>();
+            if (condition.Length > 0)
+            {
+                parameters.Add(item: "--Condition:" + condition);
+            }
+
+            if (assertOperator.Length > 0)
+            {
+                parameters.Add(item: "--Operator:" + assertOperator);
+            }
+
+            if (value?["expected"] is JsonValue expected && expected.TryGetValue(out string expectedText))
+            {
+                parameters.Add(item: "--Expected:" + expectedText);
+            }
+
+            // Name the plugin after the event, falling back to Assert for a recorder that sent no name.
+            var eventName = ResolveText(value: model["event"]);
+            var rule = NewRule(plugin: eventName.Length > 0 ? eventName : "Assert", model);
+            rule["argument"] = "{{$ " + string.Join(separator: ' ', values: parameters) + "}}";
+
+            // Target the asserted element, and the attribute the condition reads when there is one.
+            SetLocator(rule, locator: ResolveChainLocator(chain: model["chain"]));
+            if (attribute.Length > 0)
+            {
+                rule["onAttribute"] = attribute;
+            }
+
+            // UIA paths run root-first, so the element name search starts from the far end.
+            SetElementName(rule, model, targetFirst: false);
+            return rule;
+        }
 
         // Maps Chromium's already-resolved plugin names while preserving each event family's argument contract.
         // Unknown event names pass through as element actions, so new extension plugins keep their locator unchanged.
@@ -832,6 +881,15 @@ namespace G4.Services.Domain.V4.Recordings
                     continue;
                 }
 
+                // Assertions become one assertion rule each. The check runs before the release filter, which drops
+                // every event whose name lacks "up". A text run already ended at this event, because runs absorb
+                // keyboard events only, so the assertion keeps its place between the actions around it.
+                if (TestAssertionEvent(model: item.Model))
+                {
+                    rules.Add(item: NewAssertionRule(model: item.Model));
+                    continue;
+                }
+
                 // Skip presses, modifiers, and chain-less clicks so only playable releases become actions.
                 if (!TestUiaEvent(model: item.Model))
                 {
@@ -1251,6 +1309,11 @@ namespace G4.Services.Domain.V4.Recordings
             var isNestedExpression = value.Contains(value: "{{$", comparisonType: StringComparison.Ordinal);
             return !isNestedExpression && !ArgumentBreakPattern.IsMatch(input: value);
         }
+
+        // Tests whether an event is a recorded assertion, by its type, so a recorder can name the event freely.
+        private static bool TestAssertionEvent(JsonObject model) => GetText(value: model["type"]).Equals(
+            value: "Assertion",
+            comparisonType: StringComparison.OrdinalIgnoreCase);
 
         // Tests whether an event carries a non-empty element chain.
         private static bool TestChain(JsonObject model) => model["chain"]?["path"] is JsonArray { Count: > 0 };

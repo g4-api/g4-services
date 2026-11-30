@@ -53,7 +53,11 @@ namespace G4.Services.UnitTests.Recordings
         }
 
         // Creates a deterministic backend fixture using the same SignalR route as the G4 recorders.
-        internal static async Task<TestRecorderServer> NewAsync()
+        internal static Task<TestRecorderServer> NewAsync() => NewAsync(isLegacy: false);
+
+        // Creates a backend fixture; a legacy fixture serves a hub without SetRecorderOptions, as recorders released
+        // before the overlay options channel do.
+        internal static async Task<TestRecorderServer> NewAsync(bool isLegacy)
         {
             // Arrange: use loopback and an OS-assigned port rather than a shared hard-coded endpoint.
             var builder = WebApplication.CreateBuilder();
@@ -65,7 +69,14 @@ namespace G4.Services.UnitTests.Recordings
 
             // Arrange: map the production hub route only after this fixture owns its isolated host and state.
             var application = builder.Build();
-            application.MapHub<TestRecorderHub>(pattern: "/hub/v4/g4/peek");
+            if (isLegacy)
+            {
+                application.MapHub<TestLegacyRecorderHub>(pattern: "/hub/v4/g4/peek");
+            }
+            else
+            {
+                application.MapHub<TestRecorderHub>(pattern: "/hub/v4/g4/peek");
+            }
 
             // Arrange: start before returning so API connection attempts exercise an available recorder.
             await application.StartAsync().ConfigureAwait(false);
@@ -106,6 +117,9 @@ namespace G4.Services.UnitTests.Recordings
 
         // Counts flush requests so stop can be shown to drain the recorder before freezing its buffer.
         internal int FlushCount { get; set; }
+
+        // Retains the overlay options the client sent, or null when it sent none.
+        internal JsonObject Options { get; set; }
 
         // Models an event the recorder captured before stop but delivers only while draining its queue.
         internal JsonObject PendingEvent { get; set; }
@@ -148,6 +162,25 @@ namespace G4.Services.UnitTests.Recordings
         }
 
         /// <summary>
+        /// Captures the overlay options and rejects an unknown target, as the UIA recorder does.
+        /// </summary>
+        /// <param name="options">The options sent by the client.</param>
+        /// <returns>The options in effect.</returns>
+        public JsonObject SetRecorderOptions(JsonObject options)
+        {
+            // Arrange: retain the payload so tests can prove it was forwarded unchanged.
+            state.Options = options;
+
+            // Arrange: reject the one value the fixture treats as unknown, so the error path is observable.
+            if (options?["target"]?.ToString() == "Pointer")
+            {
+                throw new HubException(message: "Target 'Pointer' is not Hover, Focused or Both.");
+            }
+
+            return options;
+        }
+
+        /// <summary>
         /// Captures the exact driver payload and returns a deterministic browser identifier to the API client.
         /// </summary>
         /// <param name="driverParameters">The JSON launch configuration sent by the client.</param>
@@ -181,5 +214,10 @@ namespace G4.Services.UnitTests.Recordings
         }
 
         #endregion
+    }
+
+    // Serves a recorder released before the overlay options channel: it streams events but has no SetRecorderOptions.
+    internal sealed class TestLegacyRecorderHub : Hub
+    {
     }
 }
