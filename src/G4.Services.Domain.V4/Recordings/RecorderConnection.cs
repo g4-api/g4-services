@@ -344,11 +344,16 @@ namespace G4.Services.Domain.V4.Recordings
 
             return;
 
-            // Tests whether the recorder reported an unknown hub method, in the wording of current and older servers.
+            // Tests whether the recorder reported an unknown hub method, in the wording of current and older SignalR
+            // servers. The exception filter calls it while the failure is in flight, so it reads the message only, keeps
+            // no state, and never throws; any other hub failure falls through to the caller as a rejected option.
             static bool TestMissingMethod(HubException exception)
             {
+                // Read the server message as empty when it is absent, so the comparisons below never fail.
                 const StringComparison Comparison = StringComparison.OrdinalIgnoreCase;
                 var message = exception.Message ?? "";
+
+                // Match both server wordings, so recorders built on older SignalR releases are tolerated as well.
                 var isUnknown = message.Contains(value: "Unknown hub method", comparisonType: Comparison);
                 var isMissing = message.Contains(value: "Method does not exist", comparisonType: Comparison);
                 return isUnknown || isMissing;

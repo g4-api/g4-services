@@ -1233,14 +1233,20 @@ namespace G4.Services.UnitTests.Recordings
         {
             // Arrange: an existence check, which takes no operator and no expected value, and an empty-text check.
             var exists = NewAssertionEvent(timestamp: 1, value: new JsonObject { ["condition"] = "ElementExists" });
-            var emptyValue = new JsonObject { ["condition"] = "ElementText", ["operator"] = "Equal", ["expected"] = "" };
+            var emptyValue = new JsonObject
+            {
+                ["condition"] = "ElementText",
+                ["operator"] = "Equal",
+                ["expected"] = ""
+            };
             var empty = NewAssertionEvent(timestamp: 2, value: emptyValue);
 
             // Act: convert both assertions.
             var rules = NewUiaRules(events: [exists, empty], mode: "user32");
 
             // Assert: absent parts are left out, and an empty expected value stays in the argument.
-            Assert.AreEqual(expected: "{{$ --Condition:ElementExists}}", actual: rules[0]["argument"].GetValue<string>());
+            var existsArgument = "{{$ --Condition:ElementExists}}";
+            Assert.AreEqual(expected: existsArgument, actual: rules[0]["argument"].GetValue<string>());
             var emptyArgument = "{{$ --Condition:ElementText --Operator:Equal --Expected:}}";
             Assert.AreEqual(expected: emptyArgument, actual: rules[1]["argument"].GetValue<string>());
         }
@@ -1267,11 +1273,17 @@ namespace G4.Services.UnitTests.Recordings
             Assert.AreEqual(expected: "AutomationId", actual: rule["onAttribute"].GetValue<string>());
         }
 
-        [TestMethod(DisplayName = "Verify an assertion between typed characters ends the text run and keeps its place.")]
+        [TestMethod(DisplayName = "Verify an assertion between typed characters ends the text run and keeps " +
+            "its place.")]
         public void UiaAssertionTextRunOrderTest()
         {
             // Arrange: type "ab", assert, then type "c" into the same element.
-            var assertionValue = new JsonObject { ["condition"] = "ElementText", ["operator"] = "Equal", ["expected"] = "ab" };
+            var assertionValue = new JsonObject
+            {
+                ["condition"] = "ElementText",
+                ["operator"] = "Equal",
+                ["expected"] = "ab"
+            };
             var events = new[]
             {
                 NewKeyEvent(eventName: "Key Down", timestamp: 1, key: "a", virtualKey: 0x41),
@@ -1293,7 +1305,8 @@ namespace G4.Services.UnitTests.Recordings
             Assert.AreEqual(expected: "{{$ --Keys:c}}", actual: rules[2]["argument"].GetValue<string>());
         }
 
-        [TestMethod(DisplayName = "Verify an assertion targets its element in every capture mode, Coordinate included.")]
+        [TestMethod(DisplayName = "Verify an assertion targets its element in every capture mode, " +
+            "Coordinate included.")]
         #region *** Data Set ***
         [DataRow("standard")]
         [DataRow("user32")]
@@ -1318,6 +1331,8 @@ namespace G4.Services.UnitTests.Recordings
             var excluded = NewAssertionEvent(timestamp: 1, value: new JsonObject { ["condition"] = "ElementExists" });
             excluded["chain"]["path"][0]["processId"] = 4242;
             var kept = NewAssertionEvent(timestamp: 2, value: new JsonObject { ["condition"] = "ElementExists" });
+
+            // Arrange: a UIA endpoint in user32 mode, so only the process filter decides which assertion is kept.
             var options = new RecorderModel
             {
                 BaseUrl = "http://localhost:9955",

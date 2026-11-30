@@ -52,8 +52,13 @@ namespace G4.Services.UnitTests.Recordings
             await _application.DisposeAsync().ConfigureAwait(false);
         }
 
-        // Creates a deterministic backend fixture using the same SignalR route as the G4 recorders.
-        internal static Task<TestRecorderServer> NewAsync() => NewAsync(isLegacy: false);
+        // Creates a deterministic backend fixture using the same SignalR route as the G4 recorders, serving the
+        // current hub with the overlay options method.
+        internal static async Task<TestRecorderServer> NewAsync()
+        {
+            // Arrange: route to the complete overload with the current hub, so both shapes share one host setup.
+            return await NewAsync(isLegacy: false);
+        }
 
         // Creates a backend fixture; a legacy fixture serves a hub without SetRecorderOptions, as recorders released
         // before the overlay options channel do.
@@ -67,7 +72,8 @@ namespace G4.Services.UnitTests.Recordings
             builder.Services.AddSignalR();
             builder.Services.AddSingleton<TestRecorderState>();
 
-            // Arrange: map the production hub route only after this fixture owns its isolated host and state.
+            // Arrange: map the production hub route only after this fixture owns its isolated host and state; a legacy
+            // fixture maps the hub without SetRecorderOptions on the same route, so clients cannot tell them apart.
             var application = builder.Build();
             if (isLegacy)
             {
