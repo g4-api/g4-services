@@ -67,6 +67,15 @@ namespace G4.Services.Domain.V4.Repositories
         IRecordingsRepository Recordings { get; set; }
 
         /// <summary>
+        /// Gets or sets the repository that keeps the recorder registry and serves the Hub's recorder leg.
+        /// </summary>
+        /// <remarks>
+        /// One singleton instance owns the registry, so a recorder registered through the REST route is reachable
+        /// through its MCP endpoint at once.
+        /// </remarks>
+        IRecordersRepository Recorders { get; set; }
+
+        /// <summary>
         /// Repository for managing tool-related operations within the G4 platform.
         /// Handles access to tools, configurations, and associated data for automation and other tasks.
         /// </summary>

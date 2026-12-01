@@ -70,6 +70,7 @@ namespace G4.Services.Domain.V4
         IFlowsRepository flows,
         G4Client g4,
         IOpenAiClient openAi,
+        IRecordersRepository recorders,
         IRecordingsRepository recordings,
         IToolsRepository tools) : IG4Adapter
     {
@@ -92,6 +93,9 @@ namespace G4.Services.Domain.V4
         public IOpenAiClient OpenAi { get; set; } = openAi;
 
         /// <inheritdoc />
+        /// <inheritdoc />
+        public IRecordersRepository Recorders { get; set; } = recorders;
+
         public IRecordingsRepository Recordings { get; set; } = recordings;
 
         /// <inheritdoc />
