@@ -4,6 +4,13 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
 
 ## Unreleased
 
+### Changed
+
+- The Hub uses G4 plugins 2026.12.2.182. It loads the SAP action plugins `SendSapVirtualKey`, `InvokeSapMethod` and
+  `SetSapProperty`, so a recorded SAP flow replays on the SAP driver.
+
+## 2026.12.01.94
+
 ### Added
 
 - A recorder registry and one MCP endpoint per registered recorder at `/api/v4/g4/recorders/{name}/mcp`. A client that
