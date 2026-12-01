@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -43,6 +45,13 @@ namespace G4.Services.Domain.V4.Recordings
         // Matches where the engine's CLI parser starts a new argument inside a value: whitespace followed by "--" and
         // a name character, the same look-ahead its argument pattern uses.
         private static readonly Regex ArgumentBreakPattern = new(pattern: @"\s+--[\w,/,\.,\$,\*]");
+
+        // Writes the values of SAP method and property rules as compact JSON that stays readable in a rule argument:
+        // quotation marks delimit text and are not replaced by escape sequences outside of it.
+        private static readonly JsonSerializerOptions ArgumentJsonOptions = new()
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
 
         // Exports with the camel-case flow contract and omits absent authentication fields instead of writing nulls.
         private static readonly JsonSerializerOptions ExportOptions = new(defaults: JsonSerializerDefaults.Web)
@@ -396,11 +405,13 @@ namespace G4.Services.Domain.V4.Recordings
 
             // Chromium and Android events arrive pre-mapped to plugins, while UIA events need release classification and
             // text runs. Android chains run target first like Chromium's, so they share the Chromium rule builder.
-            var isPreMapped = options.IsLaunchable;
+            // SAP events are pre-mapped too, but name SAP controls and carry SAP values, so they have their own builder.
+            var isPreMapped = options.IsLaunchable || options.IsSap;
+            Func<JsonObject, JsonObject> newPreMappedRule = options.IsSap ? NewSapRule : NewChromiumRule;
             var rules = isPreMapped
                 ? group
-                    .Where(predicate: item => GetText(value: item.Model["event"]).Length > 0)
-                    .Select(selector: item => NewChromiumRule(model: item.Model))
+                    .Where(predicate: item => ResolveText(value: item.Model["event"]).Length > 0)
+                    .Select(selector: item => newPreMappedRule(arg: item.Model))
                     .ToList()
                 : NewUiaRules(group);
 
@@ -651,6 +662,91 @@ namespace G4.Services.Domain.V4.Recordings
 
             return "{{$ --Left:" + ConvertToPixelText(pixels: left) + " --Top:" + ConvertToPixelText(pixels: top) +
                 " --Relative}}";
+        }
+
+        // Shapes the argument of a SAP method or property rule: the name parameter, then the JSON value under its
+        // own parameter, as compact JSON text. JSON keeps the type of each value, because SAP GUI Scripting tells the text "0" from the
+        // number 0. A JSON text the engine's CLI parser would cut or expand travels as Base64 with the --Base64
+        // switch instead, so the plugin always reads back the same JSON. A null JSON text writes the name alone.
+        private static string NewSapJsonArgument(string name, string nameValue, string valueName, string json)
+        {
+            // A rule without a value carries the name only, such as a method that takes no arguments.
+            var nameParameter = "--" + name + ":" + nameValue;
+            if (json is null)
+            {
+                return "{{$ " + nameParameter + "}}";
+            }
+
+            // Write the JSON as it is, and fall back to Base64 only for a text the argument cannot carry.
+            if (TestArgumentValue(value: json))
+            {
+                return "{{$ " + nameParameter + " --" + valueName + ":" + json + "}}";
+            }
+
+            var encoded = Convert.ToBase64String(inArray: Encoding.UTF8.GetBytes(s: json));
+            return "{{$ " + nameParameter + " --" + valueName + ":" + encoded + " --Base64}}";
+        }
+
+        // Maps one event of the SAP recorder's nativeSap stream to a rule. The recorder names each event after the
+        // plugin that replays it, so the event name is the plugin name, and the SAP control of the event's chain is
+        // the rule's element. SendKeys and InvokeClick are general plugins; SendSapVirtualKey, InvokeSapMethod and
+        // SetSapProperty are SAP plugins requested in g4-api/g4-plugins#147, and a flow that holds one of them
+        // reports a missing plugin until they exist. A value the recorder redacted on a password field arrives as
+        // "***" and is written as it is, so a recorded flow never holds the real value. An event name this builder
+        // does not know passes through as an element action, so a newer recorder keeps working.
+        private static JsonObject NewSapRule(JsonObject model)
+        {
+            // Resolve the plugin and the SAP control once; every SAP action addresses the control it happened on.
+            var plugin = ResolveText(value: model["event"]);
+            var rule = NewRule(plugin, model);
+            var value = model["value"];
+            SetLocator(rule, locator: ResolveText(value: model["chain"]?["locator"]));
+
+            // Shape each action's argument according to the plugin contract it targets.
+            switch (plugin)
+            {
+                case "SendKeys":
+                    // SAP GUI reports the whole text of the field, and the SAP driver replaces the field's text with
+                    // it. An emptied field is written as an empty argument, because the keys parameter cannot be empty.
+                    var text = ResolveText(value: value?["text"]);
+                    rule["argument"] = text.Length > 0 ? "{{$ --Keys:" + text + "}}" : "";
+                    break;
+                case "SendSapVirtualKey":
+                    // The key is the SAP virtual key number, such as 0 for Enter; the chain names the window it went to.
+                    var key = (long)GetNumber(value: value?["key"]);
+                    rule["argument"] = "{{$ --Key:" + key.ToString(provider: CultureInfo.InvariantCulture) + "}}";
+                    break;
+                case "InvokeSapMethod":
+                    // A method without arguments carries its name only.
+                    var arguments = value?["arguments"] is JsonArray { Count: > 0 } items ? items : null;
+                    rule["argument"] = NewSapJsonArgument(
+                        name: "Method",
+                        nameValue: ResolveText(value: value?["method"]),
+                        valueName: "Arguments",
+                        json: arguments?.ToJsonString(options: ArgumentJsonOptions));
+                    break;
+                case "SetSapProperty":
+                    // The assigned value keeps its JSON type; an absent value is written as JSON null.
+                    rule["argument"] = NewSapJsonArgument(
+                        name: "Name",
+                        nameValue: ResolveText(value: value?["name"]),
+                        valueName: "Value",
+                        json: value?["value"]?.ToJsonString(options: ArgumentJsonOptions) ?? "null");
+                    break;
+                default:
+                    // Clicks and unknown element actions carry only their target.
+                    break;
+            }
+
+            // Name the rule after the SAP control itself. An unnamed control, such as a password field, stays
+            // unnamed: the name of an ancestor, such as the window title, would describe another element.
+            var name = ResolveText(value: GetTriggerNode(model)?["name"]);
+            if (rule["onElement"] is not null && !string.IsNullOrWhiteSpace(value: name))
+            {
+                rule["capabilities"] = new JsonObject { ["elementName"] = name };
+            }
+
+            return rule;
         }
 
         // Plays a shortcut as one sticky chord: every modifier is held, the key is pressed, then all are released

@@ -408,9 +408,17 @@ namespace G4.Services.Domain.V4.Repositories
 
             // Only the capture families supported by the existing start/stop commands participate in recording.
             var isUia = recorder.DriverName.Equals(value: "UiaDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
-            if (!recorder.IsLaunchable && !isUia)
+            if (!recorder.IsLaunchable && !isUia && !recorder.IsSap)
             {
-                var message = "Recorder driver must be AndroidDriver, ChromeDriver or UiaDriver.";
+                var message = "Recorder driver must be AndroidDriver, ChromeDriver, SapDriver or UiaDriver.";
+                throw new ArgumentException(message, paramName: nameof(recorder));
+            }
+
+            // A SAP flow is built from what SAP GUI reports, which has no physical or coordinate form. Reject the
+            // other modes instead of recording in a mode the caller did not ask for.
+            if (recorder.IsSap && recorder.Mode != CaptureModes.Standard)
+            {
+                var message = "A SAP recorder records in standard mode only; user32 and coordinate are not supported.";
                 throw new ArgumentException(message, paramName: nameof(recorder));
             }
 

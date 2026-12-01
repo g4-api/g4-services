@@ -118,7 +118,7 @@ namespace G4.Services.Domain.V4.Recordings
         public string Host { get; set; } = "localhost";
 
         /// <summary>
-        /// Gets or sets the UIA playback mode; Chromium uses standard mode.
+        /// Gets or sets the UIA playback mode; Chromium, Android and SAP use standard mode.
         /// </summary>
         public string Mode { get; set; } = CaptureModes.Standard;
 
@@ -131,6 +131,9 @@ namespace G4.Services.Domain.V4.Recordings
         /// recorder owns the contract, for example <c>{ "target": "Hover", "frame": { "enabled": true },
         /// "assertions": { "enabled": true, "waitMilliseconds": 1500 },
         /// "waits": { "enabled": true, "timeoutMilliseconds": 10000 } }</c>. A recorder without the method ignores it.
+        /// For a SAP recorder the object carries the recorder's start values instead, for example
+        /// <c>{ "sapLogon": { "connection": "ERP" }, "scope": { "client": "100" } }</c>, and the Hub sends it through
+        /// the recorder's <c>StartRecorder</c> hub method. The Hub always sets <c>streams</c> itself.
         /// </remarks>
         public JsonObject Options { get; set; }
 
@@ -184,6 +187,10 @@ namespace G4.Services.Domain.V4.Recordings
 
         // Chromium recorders match every Chrome driver spelling.
         internal bool IsChromium => DriverName.Contains(value: "chrome", comparisonType: StringComparison.OrdinalIgnoreCase);
+
+        // SAP recorders report what SAP GUI itself did, already named after plugins, and take their start values
+        // through StartRecorder; a SAP Logon they launch is closed by the session, not by the flow.
+        internal bool IsSap => DriverName.Equals(value: "SapDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
 
         // Chromium and Android recorders launch their target (a browser, a device app) through StartRecorder and send
         // events that are already plugin names; UIA only subscribes to desktop capture and sends raw input.
