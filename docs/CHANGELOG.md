@@ -2,6 +2,25 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- A recorder registry and one MCP endpoint per registered recorder at `/api/v4/g4/recorders/{name}/mcp`. A client that
+  reaches only the Hub calls the recorder's own tools through it. The registry accepts the `uia`, `sap`, `chromium`
+  and `android` recorder families. See [Recorders API](rest-api/recorders.md).
+- `GET /api/v4/g4/recorders`, `PUT /api/v4/g4/recorders/{name}` and `DELETE /api/v4/g4/recorders/{name}` manage the
+  registry. Recorders listed under `G4:Recorders` in the settings are registered at startup.
+- The recorder endpoint forwards the recorder's input tools (click, drag, scroll, key chord, typed text), so a
+  client records and drives a remote desktop through the Hub without a driver session.
+- On the recorder endpoint, the recording tools run through the Hub's recording sessions and stop returns the flow,
+  for every recorder family. A start that names the driver of another family is refused.
+- Recordings accept the SAP recorder (`SapDriver`, port 9957). The Hub starts it with the `nativeSap` stream, builds
+  one rule per SAP action on the SAP control it happened on, and closes a SAP Logon the recorder launched. A SAP
+  recorder records in `standard` mode only. The SAP start values are sent again after an automatic reconnect.
+- Recorded SAP flows hold `SendKeys`, `InvokeClick`, `SendSapVirtualKey`, `InvokeSapMethod` and `SetSapProperty` rules.
+  A rule on an unnamed SAP control, such as a password field, carries no element name.
+
 ## 2026.11.27.93
 
 ### Changed

@@ -19,6 +19,9 @@ namespace G4.Services.Domain.V4.Recordings
         // Bounds the recorder-side flush so a recorder without the method, or a stalled one, never blocks stop.
         private const int FlushTimeoutSeconds = 5;
 
+        // Names the SAP recorder stream that carries what SAP GUI itself reported; the only stream a SAP flow reads.
+        private const string NativeSapStream = "nativeSap";
+
         // Relative recorder hub route served by every G4 backend; appended to the endpoint base URL.
         private const string HubPath = "/hub/v4/g4/peek";
 
@@ -84,7 +87,7 @@ namespace G4.Services.Domain.V4.Recordings
                 lock (_syncRoot)
                 {
                     var isBuffering = _isAcceptingEvents && !_isSuspended;
-                    if (isBuffering && message["value"] is JsonObject model)
+                    if (isBuffering && ResolveEvent(options: Options, value: message["value"]) is JsonObject model)
                     {
                         _events.Add(item: (JsonObject)model.DeepClone());
                         _lastEventTimestamp = Stopwatch.GetTimestamp();
@@ -110,6 +113,24 @@ namespace G4.Services.Domain.V4.Recordings
                     }
                 }
             });
+
+            // Send the recorder's values again after an automatic reconnect, because a recorder drops the values of a
+            // session whose last client disconnected: the overlay options, or for a SAP recorder its start values,
+            // such as the scope. A failure is recorded for status snapshots, never thrown.
+            _connection.Reconnected += async _ =>
+            {
+                try
+                {
+                    var restore = Options.IsSap
+                        ? StartSapAsync(cancellationToken: CancellationToken.None)
+                        : SetOptionsAsync(cancellationToken: CancellationToken.None);
+                    await restore.ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    SetError(instance: this, message: exception.Message);
+                }
+            };
         }
 
         #endregion
@@ -235,6 +256,28 @@ namespace G4.Services.Domain.V4.Recordings
             }
         }
 
+        // Builds the values a SAP recorder is started with: the client's own start values, with the streams set to
+        // the one stream a SAP flow is built from. The caller-owned object is never mutated; absent values yield an
+        // object that carries the streams only, so the recorder resolves everything else from its own settings.
+        internal static JsonObject NewSapParameters(JsonObject options)
+        {
+            // Copy before writing, because the request's options stay on the session's recorder model.
+            var parameters = options?.DeepClone().AsObject() ?? [];
+            parameters["streams"] = new JsonArray(NativeSapStream);
+
+            return parameters;
+        }
+
+        // Resolves the event a recorder broadcast carries. A SAP recorder sends one message per moment with a slot
+        // per stream, and a SAP flow reads the SAP GUI stream only, so the other slot is never buffered. Every other
+        // recorder sends the event itself. Returns null when the broadcast carries no event to buffer.
+        internal static JsonObject ResolveEvent(RecorderModel options, JsonNode value)
+        {
+            return options.IsSap
+                ? value?[NativeSapStream] as JsonObject
+                : value as JsonObject;
+        }
+
         // Returns a detached diagnostic snapshot without exposing the driver's credentials.
         internal RecorderStatusModel GetStatus()
         {
@@ -274,6 +317,17 @@ namespace G4.Services.Domain.V4.Recordings
             {
                 // Open the hub before any launch so the receive handler is live for the first browser event.
                 await _connection.StartAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+
+                // A SAP recorder takes its values, and makes SAP GUI available, through one start call.
+                if (Options.IsSap)
+                {
+                    await StartSapAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                    return;
+                }
+
+                // Apply the client's overlay options before the user starts working, so the frame and the chip follow
+                // them from the first interaction.
+                await SetOptionsAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
                 if (IsLaunchable)
                 {
                     // Keep arbitrary driver parameters intact when invoking the existing browser launcher.
@@ -296,6 +350,82 @@ namespace G4.Services.Domain.V4.Recordings
                 // Isolate failure to this recorder and release resources before peers finish startup.
                 SetError(instance: this, message: exception.Message);
                 await DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        // Starts a SAP recorder: sends the start values with the SAP GUI stream selected, and remembers the SAP Logon
+        // process only when the recorder launched it, so disposal closes what this session opened and never a SAP
+        // Logon the user already had. The call is repeated after a reconnect to restore the values; a repeat finds
+        // SAP GUI running and launches nothing, so it never forgets a process an earlier call launched. A value the
+        // recorder rejects, or a SAP GUI it cannot reach, is thrown to the caller, which records it on this
+        // connection.
+        private async Task StartSapAsync(CancellationToken cancellationToken)
+        {
+            // Ask for the one stream the flow is built from; the recorder answers with what it resolved and launched.
+            var parameters = NewSapParameters(options: Options.Options);
+            var start = await _connection
+                .InvokeAsync<JsonObject>(methodName: "StartRecorder", arg1: parameters, cancellationToken)
+                .ConfigureAwait(false);
+
+            // Read the answer defensively; a recorder that reports nothing launched leaves nothing to close.
+            var isLaunched = start?["isLaunched"] is JsonValue launched
+                && launched.TryGetValue(out bool launchedValue)
+                && launchedValue;
+            var processId = start?["processId"] is JsonValue process && process.TryGetValue(out int processValue)
+                ? processValue
+                : 0;
+
+            // Publish a launched process under the lock so disposal and status read a consistent value; an answer
+            // that launched nothing leaves the remembered process as it is.
+            if (isLaunched && processId > 0)
+            {
+                lock (_syncRoot)
+                {
+                    _browserProcessId = processId;
+                }
+            }
+        }
+
+        // Sends the overlay options to the recorder when the request carries them. A recorder without the
+        // SetRecorderOptions method (Chromium, Android, SAP, or an older UIA recorder) keeps its own configuration, so
+        // a missing method is not an error; a value the recorder rejects, such as an unknown target, is thrown to the
+        // caller, which records it on this connection.
+        private async Task SetOptionsAsync(CancellationToken cancellationToken)
+        {
+            // Send nothing when the client did not ask for an override, so the recorder file decides.
+            var options = Options.Options;
+            if (options is null)
+            {
+                return;
+            }
+
+            try
+            {
+                // Forward the object unchanged; the recorder owns the options contract.
+                await _connection
+                    .InvokeAsync(methodName: "SetRecorderOptions", arg1: options, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (HubException exception) when (TestMissingMethod(exception))
+            {
+                // The recorder predates the options channel or has no overlay; recording works without it.
+            }
+
+            return;
+
+            // Tests whether the recorder reported an unknown hub method, in the wording of current and older SignalR
+            // servers. The exception filter calls it while the failure is in flight, so it reads the message only, keeps
+            // no state, and never throws; any other hub failure falls through to the caller as a rejected option.
+            static bool TestMissingMethod(HubException exception)
+            {
+                // Read the server message as empty when it is absent, so the comparisons below never fail.
+                const StringComparison Comparison = StringComparison.OrdinalIgnoreCase;
+                var message = exception.Message ?? "";
+
+                // Match both server wordings, so recorders built on older SignalR releases are tolerated as well.
+                var isUnknown = message.Contains(value: "Unknown hub method", comparisonType: Comparison);
+                var isMissing = message.Contains(value: "Method does not exist", comparisonType: Comparison);
+                return isUnknown || isMissing;
             }
         }
 

@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -43,6 +45,13 @@ namespace G4.Services.Domain.V4.Recordings
         // Matches where the engine's CLI parser starts a new argument inside a value: whitespace followed by "--" and
         // a name character, the same look-ahead its argument pattern uses.
         private static readonly Regex ArgumentBreakPattern = new(pattern: @"\s+--[\w,/,\.,\$,\*]");
+
+        // Writes the values of SAP method and property rules as compact JSON that stays readable in a rule argument:
+        // quotation marks delimit text and are not replaced by escape sequences outside of it.
+        private static readonly JsonSerializerOptions ArgumentJsonOptions = new()
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
 
         // Exports with the camel-case flow contract and omits absent authentication fields instead of writing nulls.
         private static readonly JsonSerializerOptions ExportOptions = new(defaults: JsonSerializerDefaults.Web)
@@ -396,11 +405,13 @@ namespace G4.Services.Domain.V4.Recordings
 
             // Chromium and Android events arrive pre-mapped to plugins, while UIA events need release classification and
             // text runs. Android chains run target first like Chromium's, so they share the Chromium rule builder.
-            var isPreMapped = options.IsLaunchable;
+            // SAP events are pre-mapped too, but name SAP controls and carry SAP values, so they have their own builder.
+            var isPreMapped = options.IsLaunchable || options.IsSap;
+            Func<JsonObject, JsonObject> newPreMappedRule = options.IsSap ? NewSapRule : NewChromiumRule;
             var rules = isPreMapped
                 ? group
-                    .Where(predicate: item => GetText(value: item.Model["event"]).Length > 0)
-                    .Select(selector: item => NewChromiumRule(model: item.Model))
+                    .Where(predicate: item => ResolveText(value: item.Model["event"]).Length > 0)
+                    .Select(selector: item => newPreMappedRule(arg: item.Model))
                     .ToList()
                 : NewUiaRules(group);
 
@@ -653,6 +664,91 @@ namespace G4.Services.Domain.V4.Recordings
                 " --Relative}}";
         }
 
+        // Shapes the argument of a SAP method or property rule: the name parameter, then the JSON value under its
+        // own parameter, as compact JSON text. JSON keeps the type of each value, because SAP GUI Scripting tells the text "0" from the
+        // number 0. A JSON text the engine's CLI parser would cut or expand travels as Base64 with the --Base64
+        // switch instead, so the plugin always reads back the same JSON. A null JSON text writes the name alone.
+        private static string NewSapJsonArgument(string name, string nameValue, string valueName, string json)
+        {
+            // A rule without a value carries the name only, such as a method that takes no arguments.
+            var nameParameter = "--" + name + ":" + nameValue;
+            if (json is null)
+            {
+                return "{{$ " + nameParameter + "}}";
+            }
+
+            // Write the JSON as it is, and fall back to Base64 only for a text the argument cannot carry.
+            if (TestArgumentValue(value: json))
+            {
+                return "{{$ " + nameParameter + " --" + valueName + ":" + json + "}}";
+            }
+
+            var encoded = Convert.ToBase64String(inArray: Encoding.UTF8.GetBytes(s: json));
+            return "{{$ " + nameParameter + " --" + valueName + ":" + encoded + " --Base64}}";
+        }
+
+        // Maps one event of the SAP recorder's nativeSap stream to a rule. The recorder names each event after the
+        // plugin that replays it, so the event name is the plugin name, and the SAP control of the event's chain is
+        // the rule's element. SendKeys and InvokeClick are general plugins; SendSapVirtualKey, InvokeSapMethod and
+        // SetSapProperty are SAP plugins requested in g4-api/g4-plugins#147, and a flow that holds one of them
+        // reports a missing plugin until they exist. A value the recorder redacted on a password field arrives as
+        // "***" and is written as it is, so a recorded flow never holds the real value. An event name this builder
+        // does not know passes through as an element action, so a newer recorder keeps working.
+        private static JsonObject NewSapRule(JsonObject model)
+        {
+            // Resolve the plugin and the SAP control once; every SAP action addresses the control it happened on.
+            var plugin = ResolveText(value: model["event"]);
+            var rule = NewRule(plugin, model);
+            var value = model["value"];
+            SetLocator(rule, locator: ResolveText(value: model["chain"]?["locator"]));
+
+            // Shape each action's argument according to the plugin contract it targets.
+            switch (plugin)
+            {
+                case "SendKeys":
+                    // SAP GUI reports the whole text of the field, and the SAP driver replaces the field's text with
+                    // it. An emptied field is written as an empty argument, because the keys parameter cannot be empty.
+                    var text = ResolveText(value: value?["text"]);
+                    rule["argument"] = text.Length > 0 ? "{{$ --Keys:" + text + "}}" : "";
+                    break;
+                case "SendSapVirtualKey":
+                    // The key is the SAP virtual key number, such as 0 for Enter; the chain names the window it went to.
+                    var key = (long)GetNumber(value: value?["key"]);
+                    rule["argument"] = "{{$ --Key:" + key.ToString(provider: CultureInfo.InvariantCulture) + "}}";
+                    break;
+                case "InvokeSapMethod":
+                    // A method without arguments carries its name only.
+                    var arguments = value?["arguments"] is JsonArray { Count: > 0 } items ? items : null;
+                    rule["argument"] = NewSapJsonArgument(
+                        name: "Method",
+                        nameValue: ResolveText(value: value?["method"]),
+                        valueName: "Arguments",
+                        json: arguments?.ToJsonString(options: ArgumentJsonOptions));
+                    break;
+                case "SetSapProperty":
+                    // The assigned value keeps its JSON type; an absent value is written as JSON null.
+                    rule["argument"] = NewSapJsonArgument(
+                        name: "Name",
+                        nameValue: ResolveText(value: value?["name"]),
+                        valueName: "Value",
+                        json: value?["value"]?.ToJsonString(options: ArgumentJsonOptions) ?? "null");
+                    break;
+                default:
+                    // Clicks and unknown element actions carry only their target.
+                    break;
+            }
+
+            // Name the rule after the SAP control itself. An unnamed control, such as a password field, stays
+            // unnamed: the name of an ancestor, such as the window title, would describe another element.
+            var name = ResolveText(value: GetTriggerNode(model)?["name"]);
+            if (rule["onElement"] is not null && !string.IsNullOrWhiteSpace(value: name))
+            {
+                rule["capabilities"] = new JsonObject { ["elementName"] = name };
+            }
+
+            return rule;
+        }
+
         // Plays a shortcut as one sticky chord: every modifier is held, the key is pressed, then all are released
         // in reverse order. User32 input is used in every UIA mode, since element patterns cannot hold a modifier
         // and cannot press a lone Windows key, which is played through this rule with no modifiers.
@@ -669,6 +765,69 @@ namespace G4.Services.Domain.V4.Recordings
 
             // The plugin presses the chord in the focused window in every mode, so the rule carries no onElement
             // and, without one, no element name.
+            return rule;
+        }
+
+        // Maps a recorded assertion or wait to a G4 rule. The plugin is the recorder's event name, so the recorder's
+        // configuration owns the vocabulary; a recorder that sent no name gets Assert for an assertion and WaitFlow
+        // for a wait. The argument carries --Condition, --Operator and --Expected, each left out when the recorder
+        // sent none, and a wait adds --Timeout when its timeout is a positive number; without one the plugin uses the
+        // flow's search timeout. The rule targets the element in every capture mode, Coordinate included, because a
+        // step reads an element and has no screen-point form. --Expected is written as plain text: a value that holds
+        // whitespace followed by "--" breaks the argument until the plugins accept a Base64 expected value
+        // (g4-api/g4-plugins#146).
+        private static JsonObject NewStepRule(JsonObject model)
+        {
+            // Read the step fields; a missing or non-text field reads as absent.
+            var value = model["value"];
+            var type = GetText(value: model["type"]);
+            var isWait = type.Equals(value: "Wait", comparisonType: StringComparison.OrdinalIgnoreCase);
+            var condition = ResolveText(value: value?["condition"]);
+            var assertOperator = ResolveText(value: value?["operator"]);
+            var attribute = ResolveText(value: value?["attribute"]);
+
+            // Collect the argument parts in the plugin's order; an empty expected value is kept, because the user
+            // can assert empty text, while a missing one is left out.
+            var parameters = new List<string>();
+            if (condition.Length > 0)
+            {
+                parameters.Add(item: "--Condition:" + condition);
+            }
+
+            if (assertOperator.Length > 0)
+            {
+                parameters.Add(item: "--Operator:" + assertOperator);
+            }
+
+            if (value?["expected"] is JsonValue expected && expected.TryGetValue(out string expectedText))
+            {
+                parameters.Add(item: "--Expected:" + expectedText);
+            }
+
+            // Add the wait timeout last, as whole milliseconds; an assertion never carries one, and a missing or
+            // non-positive timeout leaves the plugin default in place.
+            var timeout = Math.Floor(d: GetNumber(value: value?["timeoutMilliseconds"]));
+            if (isWait && timeout > 0)
+            {
+                parameters.Add(item: "--Timeout:" + timeout.ToString(provider: CultureInfo.InvariantCulture));
+            }
+
+            // Name the plugin after the event, falling back to the plugin of the step type for a recorder that sent
+            // no name.
+            var eventName = ResolveText(value: model["event"]);
+            var fallbackPlugin = isWait ? "WaitFlow" : "Assert";
+            var rule = NewRule(plugin: eventName.Length > 0 ? eventName : fallbackPlugin, model);
+            rule["argument"] = "{{$ " + string.Join(separator: ' ', values: parameters) + "}}";
+
+            // Target the element, and the attribute the condition reads when there is one.
+            SetLocator(rule, locator: ResolveChainLocator(chain: model["chain"]));
+            if (attribute.Length > 0)
+            {
+                rule["onAttribute"] = attribute;
+            }
+
+            // UIA paths run root-first, so the element name search starts from the far end.
+            SetElementName(rule, model, targetFirst: false);
             return rule;
         }
 
@@ -829,6 +988,15 @@ namespace G4.Services.Domain.V4.Recordings
                 {
                     var virtualKey = (int)GetNumber(value: item.Model["value"]?["virtualKey"]);
                     rules.Add(item: NewShortcutRule(item, key: WindowsKeyNames[virtualKey], modifiers: []));
+                    continue;
+                }
+
+                // Assertions and waits become one rule each. The check runs before the release filter, which drops
+                // every event whose name lacks "up". A text run already ended at this event, because runs absorb
+                // keyboard events only, so the step keeps its place between the actions around it.
+                if (TestStepEvent(model: item.Model))
+                {
+                    rules.Add(item: NewStepRule(model: item.Model));
                     continue;
                 }
 
@@ -1324,6 +1492,17 @@ namespace G4.Services.Domain.V4.Recordings
         private static bool TestNumber(JsonNode value)
         {
             return value is JsonValue number && number.GetValueKind() == JsonValueKind.Number;
+        }
+
+        // Tests whether an event is a recorded assertion or wait, by its type, so a recorder can name the event freely.
+        private static bool TestStepEvent(JsonObject model)
+        {
+            // Compare the type without regard to case; an event without a type is input, never a step.
+            const StringComparison Comparison = StringComparison.OrdinalIgnoreCase;
+            var type = GetText(value: model["type"]);
+            var isAssertion = type.Equals(value: "Assertion", comparisonType: Comparison);
+            var isWait = type.Equals(value: "Wait", comparisonType: Comparison);
+            return isAssertion || isWait;
         }
 
         // Tests whether a path node carries the recorder's trigger flag as a JSON true.

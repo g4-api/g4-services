@@ -236,13 +236,21 @@ Fix: use a value such as `http://localhost:9956`.
 
 Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:402`.
 
-### `Recorder driver must be AndroidDriver, ChromeDriver or UiaDriver.` and `Recorder mode must be standard, user32, or coordinate.`
+### `Recorder driver must be AndroidDriver, ChromeDriver, SapDriver or UiaDriver.` and `Recorder mode must be standard, user32, or coordinate.`
 
-Cause: the Hub records only through the Android, Chrome and UIA recorders. A SAP recorder is refused here. Android and Chromium always record in `standard` mode.
+Cause: the Hub records only through the Android, Chrome, SAP and UIA recorders. Android and Chromium always record in `standard` mode.
 
-Fix: set `driverParameters.driver` to `AndroidDriver`, `ChromeDriver` or `UiaDriver`, and use a supported mode.
+Fix: set `driverParameters.driver` to `AndroidDriver`, `ChromeDriver`, `SapDriver` or `UiaDriver`, and use a supported mode.
 
-Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:413` and `:424`.
+Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:413` and `:432`.
+
+### `A SAP recorder records in standard mode only; user32 and coordinate are not supported.`
+
+Cause: the start asked a SAP recorder for the `user32` or `coordinate` mode. A SAP flow is built from what SAP GUI reports, which has no physical or coordinate form.
+
+Fix: leave `mode` out for a SAP recorder, or set it to `standard`.
+
+Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:421`.
 
 ### `Pre/post scripts are deferred to a later layer; disable their flags.`
 
@@ -250,7 +258,7 @@ Cause: a recorder has `preScript` or `postScript` enabled. The Hub does not run 
 
 Fix: set both `enabled` flags to `false`.
 
-Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:433`.
+Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:441`.
 
 ### `Enabled recorder endpoints must be unique.` and `A requested recorder endpoint is already recording.`
 
@@ -292,7 +300,7 @@ Cause: you suspended or resumed a session that is not recording. The answer is `
 
 Fix: check the state with `GET /api/v4/g4/recordings/{id}`.
 
-Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:471`.
+Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:479`.
 
 ### `The recorder '<baseUrl>' is not part of this recording session.`
 

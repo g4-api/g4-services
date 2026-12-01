@@ -212,10 +212,8 @@ class StateMachineSteps {
 	 * @returns {Object} A new Stage container object created by the newG4Container function.
 	 */
 	static newG4Stage(name, properties, parameters, steps) {
-		// Description of the Stage container, detailing its purpose and functionalities within the G4 Automation Sequence.
-		const stageDescription = `
-        A container that holds jobs, each comprising specific actions, to structure and manage the sequential automation flow.
-        Stages organize tasks into logical groups, enabling efficient execution, resource allocation, monitoring, and error handling within the automation sequence.`;
+		// A new Stage starts with an empty description; the user (or a loaded flow) supplies one when needed.
+		const stageDescription = '';
 
 		// Initialize the Stage container using the newG4Container function.
 		const container = StateMachineSteps.newG4Container(name, 'stage', stageDescription, properties, parameters, steps);
@@ -243,13 +241,8 @@ class StateMachineSteps {
 	 * @returns {Object} A new Job container object created by the newG4Container function.
 	 */
 	static newG4Job(name, properties, parameters, steps) {
-		// Description of the Job container, detailing its purpose and functionalities within the G4 Automation Sequence.
-		const jobDescription = `
-        A container that holds actions, organizing and executing them as part of a job within a stage.
-        Job containers manage specific tasks, handle dependencies between actions, coordinate execution,
-        and ensure efficient resource utilization and error handling within the automation sequence.
-        By encapsulating related actions, job containers facilitate modularity, scalability, and maintainability,
-        allowing complex automation workflows to be broken down into manageable and reusable components.`;
+		// A new Job starts with an empty description; the user (or a loaded flow) supplies one when needed.
+		const jobDescription = '';
 
 		// Initialize the Job container using the newG4Container function.
 		let container = StateMachineSteps.newG4Container(name, 'job', jobDescription, properties, parameters, steps);
@@ -305,7 +298,7 @@ class StateMachineSteps {
 	 *
 	 * @param {string} name        - The name of the container.
 	 * @param {string} type        - The type of the container (e.g., "stage", "job").
-	 * @param {string} description - A brief description of the container.
+	 * @param {string} description - A brief description of the container; empty when none is given.
 	 * @param {Object} properties  - An object containing properties for the container.
 	 * @param {Object} parameters  - An object containing parameters for the container.
 	 * @param {Array}  steps       - An array of steps or sub-containers to include in the container's sequence.
@@ -313,7 +306,7 @@ class StateMachineSteps {
 	 */
 	static newG4Container(name, type, description, properties, parameters, steps) {
 		return {
-			description: description || 'Description not provided.',
+			description: description || '',
 			id: Utilities.newUid(),       // Generate a unique identifier for the container.
 			componentType: 'container',   // Specify the component type as "container".
 			type,                         // The type of the container (e.g., stage, job).

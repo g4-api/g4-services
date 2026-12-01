@@ -77,19 +77,25 @@ namespace G4.Services.UnitTests.Recordings
             var scripted = NewRecorder(baseUrl: "http://localhost:9956", driver: "ChromeDriver");
             scripted["preScript"] = new JsonObject { ["enabled"] = true };
             var unsupported = NewRecorder(baseUrl: "http://localhost:9956", driver: "FirefoxDriver");
+            var physicalSap = NewRecorder(baseUrl: "http://localhost:9957", driver: "SapDriver");
+            physicalSap["mode"] = "user32";
 
-            // Act: submit missing authentication, active scripts, an unsupported driver, and an unknown identifier.
+            // Act: submit missing authentication, active scripts, an unsupported driver, a SAP recorder in a
+            // physical mode, and an unknown identifier.
             var missingAuthentication = await Assert.ThrowsExactlyAsync<ArgumentException>(action: () =>
                 repository.StartAsync(unauthenticated, cancellationToken: TestContext.CancellationToken));
             var deferredScript = await Assert.ThrowsExactlyAsync<ArgumentException>(action: () =>
                 repository.StartAsync(NewSettings(scripted), cancellationToken: TestContext.CancellationToken));
             var unsupportedDriver = await Assert.ThrowsExactlyAsync<ArgumentException>(action: () =>
                 repository.StartAsync(NewSettings(unsupported), cancellationToken: TestContext.CancellationToken));
+            var unsupportedSapMode = await Assert.ThrowsExactlyAsync<ArgumentException>(action: () =>
+                repository.StartAsync(NewSettings(physicalSap), cancellationToken: TestContext.CancellationToken));
 
             // Assert: configuration errors are argument failures, distinct from an unknown retained session.
             Assert.Contains(substring: "Authentication is required.", value: missingAuthentication.Message);
             Assert.Contains(substring: "Pre/post scripts are deferred", value: deferredScript.Message);
-            Assert.Contains(substring: "AndroidDriver, ChromeDriver or UiaDriver", value: unsupportedDriver.Message);
+            Assert.Contains(substring: "AndroidDriver, ChromeDriver, SapDriver or UiaDriver", value: unsupportedDriver.Message);
+            Assert.Contains(substring: "standard mode only", value: unsupportedSapMode.Message);
             Assert.ThrowsExactly<KeyNotFoundException>(action: () => repository.GetStatus(Guid.NewGuid()));
             Assert.ThrowsExactly<KeyNotFoundException>(action: () => repository.GetAutomation(Guid.NewGuid()));
         }
