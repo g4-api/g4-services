@@ -6,8 +6,8 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
 
 ### Changed
 
-- The Hub uses G4 plugins 2026.12.2.182. It loads the SAP action plugins `SendSapVirtualKey`, `InvokeSapMethod` and
-  `SetSapProperty`, so a recorded SAP flow replays on the SAP driver.
+- The Hub uses G4 plugins 2026.12.2.184 and `G4.Api` 2026.12.2.81. It loads the SAP action plugins
+  `SendSapVirtualKey`, `InvokeSapMethod` and `SetSapProperty`, so a recorded SAP flow replays on the SAP driver.
 
 ## 2026.12.01.94
 
