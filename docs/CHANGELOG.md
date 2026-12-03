@@ -4,6 +4,16 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
 
 ## Unreleased
 
+### Added
+
+- A harness runs API: `GET /api/v4/g4/harnesses`, `POST /api/v4/g4/harnesses/runs`,
+  `DELETE /api/v4/g4/harnesses/runs/{id}` and one route per recorder of a run at
+  `/api/v4/g4/harnesses/runs/{id}/recorders/{name}/mcp`. The Hub runs Claude Code, Codex, OpenCode or Hermes on its
+  own machine with the harness the request carries, and streams the run as Server-Sent Events or returns one JSON
+  result. The request, events and result are the same contract the VS Code extension's local runner uses. The agent
+  records through the Hub with one or more recorders, never handles the G4 credentials, and the recorded flows come
+  back in the result; the Hub keeps nothing. See [Harnesses API](rest-api/harnesses.md).
+
 ### Changed
 
 - The Hub uses G4 plugins 2026.12.2.184 and `G4.Api` 2026.12.2.81. It loads the SAP action plugins

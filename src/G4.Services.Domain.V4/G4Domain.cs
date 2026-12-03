@@ -69,10 +69,12 @@ namespace G4.Services.Domain.V4
         IBrandingRepository branding,
         IFlowsRepository flows,
         G4Client g4,
+        IHarnessesRepository harnesses,
         IOpenAiClient openAi,
         IRecordersRepository recorders,
         IRecordingsRepository recordings,
-        IToolsRepository tools) : IG4Adapter
+        IToolsRepository tools
+    ) : IG4Adapter
     {
         /// <inheritdoc />
         public IBotsRepository Bots { get; set; } = bots;
@@ -90,12 +92,15 @@ namespace G4.Services.Domain.V4
         public IFlowsRepository Flows { get; set; } = flows;
 
         /// <inheritdoc />
+        public IHarnessesRepository Harnesses { get; set; } = harnesses;
+
+        /// <inheritdoc />
         public IOpenAiClient OpenAi { get; set; } = openAi;
 
         /// <inheritdoc />
-        /// <inheritdoc />
         public IRecordersRepository Recorders { get; set; } = recorders;
 
+        /// <inheritdoc />
         public IRecordingsRepository Recordings { get; set; } = recordings;
 
         /// <inheritdoc />

@@ -52,6 +52,15 @@ namespace G4.Services.Domain.V4.Repositories
         IFlowsRepository Flows { get; set; }
 
         /// <summary>
+        /// Gets or sets the repository that runs agent harnesses on the Hub machine.
+        /// </summary>
+        /// <remarks>
+        /// One singleton instance owns the run table, so a run started through the runs route is reachable through its
+        /// stop route and its recorder route at once.
+        /// </remarks>
+        IHarnessesRepository Harnesses { get; set; }
+
+        /// <summary>
         /// Client for interacting with OpenAI services.
         /// Provides methods for leveraging OpenAI's language models and other AI capabilities.
         /// </summary>
