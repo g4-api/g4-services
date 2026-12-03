@@ -44,7 +44,7 @@ namespace G4.Services.UnitTests.Harnesses
             var configPath = ValueAfter(launch, name: "--mcp-config");
             Assert.Contains(expected: "--strict-mcp-config", collection: launch.Arguments);
             Assert.AreEqual(
-                expected: "mcp__g4,mcp__g4-recorder",
+                expected: "mcp__g4,mcp__g4-recorder-desk",
                 actual: ValueAfter(launch, name: "--allowedTools")
             );
 
@@ -52,11 +52,11 @@ namespace G4.Services.UnitTests.Harnesses
             var configuration = JsonNode.Parse(json: launch.Files[configPath]);
             Assert.AreEqual(
                 expected: "http",
-                actual: configuration["mcpServers"]["g4-recorder"]["type"].GetValue<string>()
+                actual: configuration["mcpServers"]["g4-recorder-desk"]["type"].GetValue<string>()
             );
             Assert.AreEqual(
                 expected: "http://localhost:9944/r",
-                actual: configuration["mcpServers"]["g4-recorder"]["url"].GetValue<string>()
+                actual: configuration["mcpServers"]["g4-recorder-desk"]["url"].GetValue<string>()
             );
         }
 
@@ -80,7 +80,7 @@ namespace G4.Services.UnitTests.Harnesses
                 collection: launch.Arguments
             );
             Assert.Contains(
-                expected: "mcp_servers.g4-recorder.url=\"http://localhost:9944/r\"",
+                expected: "mcp_servers.g4-recorder-desk.url=\"http://localhost:9944/r\"",
                 collection: launch.Arguments
             );
 
@@ -114,7 +114,7 @@ namespace G4.Services.UnitTests.Harnesses
                 expected: "remote",
                 actual: configuration["mcp"]["g4"]["type"].GetValue<string>()
             );
-            Assert.IsTrue(condition: configuration["mcp"]["g4-recorder"]["enabled"].GetValue<bool>());
+            Assert.IsTrue(condition: configuration["mcp"]["g4-recorder-desk"]["enabled"].GetValue<bool>());
         }
 
         [TestMethod(DisplayName = "Verify that a Hermes launch runs in its own home over the shared runtime and appends " +
@@ -123,7 +123,7 @@ namespace G4.Services.UnitTests.Harnesses
         {
             // Arrange: a Hermes harness with a base home and a base configuration that names a provider.
             var options = NewOptions(type: HarnessTypes.Hermes, model: "nemotron", effort: "low");
-            options.Harness.Environment = new Dictionary<string, string> { ["HERMES_HOME"] = @"E:\tools\hermes" };
+            options.HermesBaseHome = @"E:\tools\hermes";
             options.HermesBaseConfiguration = "model:\n  provider: g4gateway";
 
             // Act: build the launch.
@@ -150,7 +150,7 @@ namespace G4.Services.UnitTests.Harnesses
                 expectedPrefix: "model:\n  provider: g4gateway",
                 value: configuration
             );
-            Assert.Contains(substring: "  g4-recorder:", value: configuration);
+            Assert.Contains(substring: "  g4-recorder-desk:", value: configuration);
             Assert.Contains(
                 substring: "    url: \"http://localhost:9944/r\"",
                 value: configuration
@@ -174,17 +174,23 @@ namespace G4.Services.UnitTests.Harnesses
         // Builds launch options for one harness type with the two tool servers every recording run gets.
         private static HarnessLaunchOptions NewOptions(string type, string model, string effort)
         {
-            return new HarnessLaunchOptions
+            var harness = new HarnessDefinitionModel
             {
                 Effort = effort,
-                Harness = new HarnessDefinitionModel { Executable = "tool.exe", Name = "test", Type = type },
-                HermesHome = HermesHome,
+                Executable = "tool.exe",
                 Model = model,
+                Type = type
+            };
+
+            return new HarnessLaunchOptions
+            {
+                Harness = harness,
+                HermesHome = HermesHome,
                 RunFolder = RunFolder,
                 ToolServers = new Dictionary<string, string>
                 {
                     ["g4"] = "http://localhost:9944/g",
-                    ["g4-recorder"] = "http://localhost:9944/r"
+                    ["g4-recorder-desk"] = "http://localhost:9944/r"
                 }
             };
         }

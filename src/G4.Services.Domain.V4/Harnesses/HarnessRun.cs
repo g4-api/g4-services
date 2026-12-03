@@ -68,9 +68,9 @@ namespace G4.Services.Domain.V4.Harnesses
         // Holds the errors reported during the run, in order; guarded by _syncRoot.
         private readonly List<string> _errors = [];
 
-        // Holds the ids of the recordings the agent started and has not stopped; guarded by _syncRoot. The closing
-        // hook stops them, so an interrupted run leaves no recording session open on the Hub.
-        private readonly HashSet<string> _openRecordings = new(comparer: StringComparer.OrdinalIgnoreCase);
+        // Holds the recordings the agent started and has not stopped, by recording id with the recorder name; guarded
+        // by _syncRoot. The closing hook stops them, so an interrupted run leaves no recording session open on the Hub.
+        private readonly Dictionary<string, string> _openRecordings = new(comparer: StringComparer.OrdinalIgnoreCase);
 
         // Guards the flows, the errors, and the stop status against the process reader and the route threads.
         private readonly object _syncRoot = new();
@@ -96,18 +96,18 @@ namespace G4.Services.Domain.V4.Harnesses
         /// <summary>
         /// Prepares a run; nothing is written or started until <see cref="Start"/>.
         /// </summary>
-        /// <param name="harness">The configured harness to run.</param>
-        /// <param name="request">The run request: prompt, model, effort, recorder, and time limit.</param>
-        /// <param name="recorder">The registered recorder the agent records with; null for a session.</param>
+        /// <param name="request">The run request: harness, prompt, recorders, recording settings, and time limit.</param>
+        /// <param name="recorders">The registered recorders the agent records with; empty for a session.</param>
+        /// <param name="executable">The harness executable, resolved to a full path.</param>
         public HarnessRun(
-            HarnessDefinitionModel harness,
             HarnessRunRequestModel request,
-            RecorderEndpointModel recorder
+            IReadOnlyList<RecorderEndpointModel> recorders,
+            string executable
         )
         {
-            Harness = harness;
             Request = request;
-            Recorder = recorder;
+            Recorders = recorders ?? [];
+            Executable = executable;
             Id = Guid.NewGuid().ToString(format: "N");
             RootFolder = Path.Combine(
                 Path.GetTempPath(),
@@ -140,9 +140,14 @@ namespace G4.Services.Domain.V4.Harnesses
         public ChannelReader<HarnessRunEventModel> Events => _events.Reader;
 
         /// <summary>
-        /// Gets the configured harness the run starts.
+        /// Gets the harness executable, resolved to a full path when the run was accepted.
         /// </summary>
-        public HarnessDefinitionModel Harness { get; }
+        public string Executable { get; }
+
+        /// <summary>
+        /// Gets the harness the run starts, as the request carried it.
+        /// </summary>
+        public HarnessDefinitionModel Harness => Request.Harness;
 
         /// <summary>
         /// Gets the run id, which the stop route and the run's recorder route take.
@@ -150,9 +155,10 @@ namespace G4.Services.Domain.V4.Harnesses
         public string Id { get; }
 
         /// <summary>
-        /// Gets the registered recorder the agent records with; null for a session that records nothing.
+        /// Gets the registered recorders the agent records with, each with its own route; empty for a session that
+        /// records nothing.
         /// </summary>
-        public RecorderEndpointModel Recorder { get; }
+        public IReadOnlyList<RecorderEndpointModel> Recorders { get; }
 
         /// <summary>
         /// Gets the run request.
@@ -171,16 +177,26 @@ namespace G4.Services.Domain.V4.Harnesses
         /// <summary>
         /// Keeps the flow of a recording the agent stopped and reports it as a flow event.
         /// </summary>
+        /// <param name="recorder">The name of the recorder the recording ran on.</param>
         /// <param name="recordingId">The recording id.</param>
         /// <param name="flow">The flow stopping the recording returned; null for an empty recording.</param>
-        public void AddFlow(string recordingId, JsonNode flow)
+        public void AddFlow(string recorder, string recordingId, JsonNode flow)
         {
             // Keep the flow for the result before reporting it, so the completed event always includes it; the
             // recording is no longer open.
+            var flowModel = new HarnessFlowModel
+            {
+                Flow = flow?.DeepClone(),
+                Name = string.Empty,
+                Note = string.Empty,
+                Recorder = recorder,
+                RecordingId = recordingId,
+                Result = string.Empty
+            };
             lock (_syncRoot)
             {
-                _flows.Add(item: new HarnessFlowModel { Flow = flow?.DeepClone(), RecordingId = recordingId });
-                _openRecordings.Remove(item: recordingId ?? string.Empty);
+                _flows.Add(item: flowModel);
+                _openRecordings.Remove(key: recordingId ?? string.Empty);
             }
 
             // Report the stop, so a client sees the recording end while the agent works on.
@@ -193,8 +209,9 @@ namespace G4.Services.Domain.V4.Harnesses
         /// <summary>
         /// Notes a recording the agent started, so the run can stop it when the agent does not.
         /// </summary>
+        /// <param name="recorder">The name of the recorder the recording runs on.</param>
         /// <param name="recordingId">The recording id the start returned.</param>
-        public void AddRecording(string recordingId)
+        public void AddRecording(string recorder, string recordingId)
         {
             // Ignore a start that returned no id; there is nothing to stop later.
             if (string.IsNullOrWhiteSpace(recordingId))
@@ -204,7 +221,7 @@ namespace G4.Services.Domain.V4.Harnesses
 
             lock (_syncRoot)
             {
-                _openRecordings.Add(item: recordingId);
+                _openRecordings[recordingId] = recorder;
             }
         }
 
@@ -218,13 +235,30 @@ namespace G4.Services.Domain.V4.Harnesses
         /// <summary>
         /// Lists the recordings the agent started and has not stopped.
         /// </summary>
-        /// <returns>A copy of the open recording ids.</returns>
-        public IReadOnlyList<string> GetOpenRecordings()
+        /// <returns>A copy of the open recordings: each recording id with the name of its recorder.</returns>
+        public IReadOnlyList<(string Recorder, string RecordingId)> GetOpenRecordings()
         {
             lock (_syncRoot)
             {
-                return [.. _openRecordings];
+                return [.. _openRecordings.Select(selector: item => (item.Value, item.Key))];
             }
+        }
+
+        /// <summary>
+        /// Looks up one of the run's recorders by name, without regard to case.
+        /// </summary>
+        /// <param name="name">The recorder name.</param>
+        /// <param name="recorder">The recorder; null when the run does not record with it.</param>
+        /// <returns>True when the run records with the recorder.</returns>
+        public bool TryGetRecorder(string name, out RecorderEndpointModel recorder)
+        {
+            recorder = Recorders.FirstOrDefault(predicate: item => string.Equals(
+                a: item.Name,
+                b: name,
+                comparisonType: StringComparison.OrdinalIgnoreCase
+            ));
+
+            return recorder is not null;
         }
 
         /// <summary>
@@ -335,7 +369,7 @@ namespace G4.Services.Domain.V4.Harnesses
                     ExitCode = state.ExitCode,
                     FinalMessage = state.FinalMessage ?? string.Empty,
                     Flows = [.. instance._flows],
-                    Harness = instance.Harness.Name,
+                    Harness = instance.Harness.Type,
                     RunId = instance.Id,
                     Status = ResolveStatus(stopStatus: instance._stopStatus, state)
                 };
@@ -369,7 +403,7 @@ namespace G4.Services.Domain.V4.Harnesses
         )
         {
             instance._clock.Start();
-            var startText = $"Run {instance.Id} started with harness '{instance.Harness.Name}'.";
+            var startText = $"Run {instance.Id} started with harness '{instance.Harness.Type}'.";
             Publish(instance, kind: HarnessEventKinds.Run, text: startText);
 
             var state = new RunState();
@@ -483,13 +517,11 @@ namespace G4.Services.Domain.V4.Harnesses
             }
         }
 
-        // Starts the run's time limit: the request's limit when it sets one, else the harness's own. When the limit
-        // passes the run stops as timed out; disposing the returned timer before that cancels it.
+        // Starts the run's time limit from the request. When the limit passes the run stops as timed out; disposing
+        // the returned timer before that cancels it.
         private static CancellationTokenSource NewTimeout(HarnessRun instance)
         {
-            var minutes = instance.Request.TimeoutMinutes > 0
-                ? instance.Request.TimeoutMinutes
-                : instance.Harness.TimeoutMinutes;
+            var minutes = instance.Request.TimeoutMinutes;
 
             // A limit of 0 or less means none: return a timer that never fires.
             if (minutes <= 0)
@@ -529,17 +561,10 @@ namespace G4.Services.Domain.V4.Harnesses
         }
 
         // Copies the Hermes base home's key file into the run's home and returns the base configuration text, which
-        // the launch extends with the run's tool servers. A harness without a base home yields an empty configuration.
-        private static string ReadHermesBase(HarnessDefinitionModel harness, string hermesHome)
+        // the launch extends with the run's tool servers. A base home without a configuration yields an empty one.
+        private static string ReadHermesBase(string baseHome, string hermesHome)
         {
             Directory.CreateDirectory(path: hermesHome);
-
-            // Without a base home the run's home starts empty, and Hermes uses its own defaults.
-            var baseHome = harness.Environment?.GetValueOrDefault(key: "HERMES_HOME");
-            if (string.IsNullOrWhiteSpace(baseHome))
-            {
-                return string.Empty;
-            }
 
             // Copy the keys, so the run's provider reads the same credentials as the base home.
             var keysPath = Path.Combine(baseHome, ".env");
@@ -610,7 +635,7 @@ namespace G4.Services.Domain.V4.Harnesses
                     ["HERMES_HOME"] = hermesHome
                 };
                 await InvokeCleanupAsync(
-                    executable: instance.Harness.Executable,
+                    executable: instance.Executable,
                     arguments: ["gateway", "stop"],
                     environment
                 )
@@ -666,16 +691,25 @@ namespace G4.Services.Domain.V4.Harnesses
                 : HarnessRunStatuses.Completed;
         }
 
-        // Selects the model or effort of a run: the requested value, else the harness's first offered value, else
-        // empty, which leaves the tool's own default in place.
-        private static string SelectValue(string requested, string[] offered)
+        // Resolves the Hermes base home: the harness environment's HERMES_HOME, else the Hub's own, else the default
+        // Hermes home of the account the Hub runs under.
+        private static string ResolveHermesBaseHome(HarnessDefinitionModel harness)
         {
+            var requested = harness.Environment?.GetValueOrDefault(key: "HERMES_HOME");
             if (!string.IsNullOrWhiteSpace(requested))
             {
-                return requested.Trim();
+                return requested;
             }
 
-            return offered?.FirstOrDefault(predicate: value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
+            var hubHome = System.Environment.GetEnvironmentVariable(variable: "HERMES_HOME");
+            if (!string.IsNullOrWhiteSpace(hubHome))
+            {
+                return hubHome;
+            }
+
+            var profile = System.Environment.GetFolderPath(folder: System.Environment.SpecialFolder.UserProfile);
+
+            return Path.Combine(profile, ".hermes");
         }
 
         // Prepares the run folders and the launch, writes the launch files, and starts the harness with the brief on
@@ -698,24 +732,21 @@ namespace G4.Services.Domain.V4.Harnesses
             );
 
             // Copy the Hermes base home's keys into the run's home; its configuration is merged by the launch.
-            var baseConfiguration = instance.Harness.Type == HarnessTypes.Hermes
-                ? ReadHermesBase(harness: instance.Harness, hermesHome)
+            var isHermes = instance.Harness.Type == HarnessTypes.Hermes;
+            var baseHome = isHermes
+                ? ResolveHermesBaseHome(harness: instance.Harness)
+                : string.Empty;
+            var baseConfiguration = isHermes
+                ? ReadHermesBase(baseHome, hermesHome)
                 : string.Empty;
 
             // Build the launch and write its files, so the tool-server configuration exists before the process starts.
             var launch = HarnessCommandLine.NewLaunch(options: new HarnessLaunchOptions
             {
-                Effort = SelectValue(
-                    requested: instance.Request.Effort,
-                    offered: instance.Harness.Efforts
-                ),
                 Harness = instance.Harness,
                 HermesBaseConfiguration = baseConfiguration,
+                HermesBaseHome = baseHome,
                 HermesHome = hermesHome,
-                Model = SelectValue(
-                    requested: instance.Request.Model,
-                    offered: instance.Harness.Models
-                ),
                 RunFolder = workFolder,
                 ToolServers = toolServers
             });
@@ -726,7 +757,7 @@ namespace G4.Services.Domain.V4.Harnesses
             }
 
             // Start the harness in its work folder with redirected streams and the launch environment.
-            var startInfo = new ProcessStartInfo(fileName: instance.Harness.Executable)
+            var startInfo = new ProcessStartInfo(fileName: instance.Executable)
             {
                 CreateNoWindow = true,
                 RedirectStandardError = true,
@@ -751,10 +782,10 @@ namespace G4.Services.Domain.V4.Harnesses
             var process = Process.Start(startInfo);
 
             // Hand the brief over and close the input, so the harness starts working at once.
-            var recorderName = instance.Recorder?.Name ?? string.Empty;
+            var recorderNames = instance.Recorders.Select(selector: recorder => recorder.Name).ToArray();
             var brief = HarnessBrief.GetBriefText(
                 prompt: instance.Request.Prompt,
-                recorder: recorderName,
+                recorders: recorderNames,
                 runFolder: workFolder
             );
             process.StandardInput.Write(value: brief);

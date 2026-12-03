@@ -34,6 +34,11 @@ namespace G4.Services.Domain.V4.Harnesses
         /// OpenCode: <c>opencode run --format json</c>.
         /// </summary>
         public const string OpenCode = "opencode";
+
+        /// <summary>
+        /// Lists every harness type, in name order.
+        /// </summary>
+        public static readonly string[] All = [Claude, Codex, Hermes, OpenCode];
     }
 
     /// <summary>
@@ -42,8 +47,8 @@ namespace G4.Services.Domain.V4.Harnesses
     /// <remarks>
     /// The kinds of the agent's own output match the event kinds of the VS Code extension's console, so a client
     /// renders a Hub run like a local one. <see cref="Run"/>, <see cref="Flow"/>, and <see cref="Completed"/> are added
-    /// by the Hub: the first names the run, the second reports a recording the agent stopped, and the last carries the
-    /// result and is always the final event of a run.
+    /// by the runner: the first names the run, the second reports a recording the agent stopped, and the last carries
+    /// the result and is always the final event of a run.
     /// </remarks>
     public static class HarnessEventKinds
     {
@@ -120,12 +125,13 @@ namespace G4.Services.Domain.V4.Harnesses
     }
 
     /// <summary>
-    /// Describes one harness the Hub can run, as configured under <c>G4:Harnesses</c> in the Hub settings.
+    /// Describes the harness a run starts: which tool, which program, and how to start it.
     /// </summary>
     /// <remarks>
-    /// Harnesses are configured on the Hub machine only, because the executable, its arguments, and its credentials
-    /// exist only there. A run request names a harness; it never supplies a path, an argument, or an environment value,
-    /// so the runs API cannot start an arbitrary program.
+    /// The client sends the harness with every run request; the Hub keeps no harness settings. The same model is the
+    /// harness of the VS Code extension's local runner, so one request runs on the client machine or on the Hub. The
+    /// environment carries credentials such as a model provider key: the Hub sets it for the harness process only and
+    /// never logs it or returns it.
     /// </remarks>
     public sealed class HarnessDefinitionModel
     {
@@ -134,102 +140,64 @@ namespace G4.Services.Domain.V4.Harnesses
         /// <summary>
         /// Gets or sets extra arguments placed before the Hub's own, for example a permission mode.
         /// </summary>
+        /// <remarks>
+        /// The Hub's own arguments follow them, so the Hub's output format, tool servers, and work folder apply.
+        /// </remarks>
         public string[] Arguments { get; set; } = [];
 
         /// <summary>
-        /// Gets or sets the reasoning efforts offered for this harness; the first is the default, empty means the
-        /// tool's own.
+        /// Gets or sets the reasoning effort; empty for the tool's own default.
         /// </summary>
-        public string[] Efforts { get; set; } = [];
+        public string Effort { get; set; }
 
         /// <summary>
         /// Gets or sets environment values set for the harness process, for example a model provider key.
         /// </summary>
         /// <remarks>
-        /// Never listed by the API. For a Hermes harness, <c>HERMES_HOME</c> names the base home whose
-        /// <c>config.yaml</c> and <c>.env</c> each run copies, and <c>HERMES_RUNTIME_DIR</c> the shared runtime
-        /// (the base home when absent).
+        /// Never logged and never returned. For a Hermes harness, <c>HERMES_HOME</c> names the base home whose
+        /// <c>config.yaml</c> and <c>.env</c> each run copies (the default Hermes home of the Hub's account when
+        /// absent), and <c>HERMES_RUNTIME_DIR</c> the shared runtime (the base home when absent).
         /// </remarks>
         public Dictionary<string, string> Environment { get; set; } = [];
 
         /// <summary>
-        /// Gets or sets the tool executable or a partition launcher (<c>.cmd</c> or <c>.bat</c>).
+        /// Gets or sets the tool executable or a launcher (<c>.cmd</c> or <c>.bat</c>) on the Hub machine.
         /// </summary>
+        /// <remarks>
+        /// Empty runs the type's own command (for example <c>claude</c>) from the Hub's <c>PATH</c>. A bare name is
+        /// looked up on the <c>PATH</c> too; a run whose executable cannot be found is refused.
+        /// </remarks>
         public string Executable { get; set; }
 
         /// <summary>
-        /// Gets or sets the models offered for this harness; the first is the default, empty means the tool's own.
+        /// Gets or sets the model; empty for the tool's own default.
         /// </summary>
-        public string[] Models { get; set; } = [];
-
-        /// <summary>
-        /// Gets or sets the unique harness name a run request uses.
-        /// </summary>
-        public string Name { get; set; }
-
-        /// <summary>
-        /// Gets or sets the longest a run may take, in minutes; 0 or less means no limit.
-        /// </summary>
-        public int TimeoutMinutes { get; set; }
+        public string Model { get; set; }
 
         /// <summary>
         /// Gets or sets the harness type; one of the <see cref="HarnessTypes"/> values.
         /// </summary>
+        [Required]
         public string Type { get; set; }
 
         #endregion
     }
 
     /// <summary>
-    /// Describes one configured harness to clients: what it is and which models and efforts it offers.
+    /// Requests one harness run.
     /// </summary>
     /// <remarks>
-    /// Models only the public part of <see cref="HarnessDefinitionModel"/>: the executable, the arguments, and the
-    /// environment stay on the Hub.
+    /// The shared run contract: the VS Code extension sends the same request to its local runner and to the Hub.
     /// </remarks>
-    public sealed class HarnessSummaryModel
-    {
-        #region *** Properties   ***
-
-        /// <summary>
-        /// Gets or sets the reasoning efforts offered; the first is the default.
-        /// </summary>
-        public string[] Efforts { get; set; } = [];
-
-        /// <summary>
-        /// Gets or sets the models offered; the first is the default.
-        /// </summary>
-        public string[] Models { get; set; } = [];
-
-        /// <summary>
-        /// Gets or sets the harness name.
-        /// </summary>
-        public string Name { get; set; }
-
-        /// <summary>
-        /// Gets or sets the harness type.
-        /// </summary>
-        public string Type { get; set; }
-
-        #endregion
-    }
-
-    /// <summary>
-    /// Requests one harness run on the Hub.
-    /// </summary>
     public sealed class HarnessRunRequestModel
     {
         #region *** Properties   ***
 
         /// <summary>
-        /// Gets or sets the reasoning effort; empty selects the harness's first effort, or the tool's own default.
+        /// Gets or sets the harness the run starts.
         /// </summary>
-        public string Effort { get; set; }
-
-        /// <summary>
-        /// Gets or sets the model; empty selects the harness's first model, or the tool's own default.
-        /// </summary>
-        public string Model { get; set; }
+        [Required]
+        public HarnessDefinitionModel Harness { get; set; }
 
         /// <summary>
         /// Gets or sets what the user asks the agent to do.
@@ -238,25 +206,26 @@ namespace G4.Services.Domain.V4.Harnesses
         public string Prompt { get; set; }
 
         /// <summary>
-        /// Gets or sets the name of the registered recorder the agent records with.
+        /// Gets or sets the names of the registered recorders the agent records with.
         /// </summary>
         /// <remarks>
-        /// Absent for a session that records nothing: the agent then gets the Hub's tools only and no screen.
+        /// Empty for a session that records nothing: the agent then gets the Hub's tools only and no screen. Each
+        /// recorder reaches the agent as its own tool server and serves one run at a time.
         /// </remarks>
-        public string Recorder { get; set; }
+        public string[] Recorders { get; set; } = [];
 
         /// <summary>
         /// Gets or sets the start settings applied to every recording the agent starts.
         /// </summary>
         /// <remarks>
-        /// Required when <see cref="Recorder"/> is set. It carries the G4 authentication and, optionally, one recorders
-        /// entry with capture options; the recorder address always comes from the registry. The agent never sees these
-        /// values: it starts a recording with empty settings and the Hub applies this template.
+        /// Required when <see cref="Recorders"/> is not empty. It carries the G4 authentication and, optionally, one
+        /// recorders entry with capture options; the recorder address always comes from the registry. The agent never
+        /// sees these values: it starts a recording with empty settings and the Hub applies this template.
         /// </remarks>
         public RecordingSettingsModel Recording { get; set; }
 
         /// <summary>
-        /// Gets or sets the longest this run may take, in minutes; 0 or less keeps the harness's own limit.
+        /// Gets or sets the longest this run may take, in minutes; 0 or less means no limit.
         /// </summary>
         public int TimeoutMinutes { get; set; }
 
@@ -330,7 +299,7 @@ namespace G4.Services.Domain.V4.Harnesses
         public List<HarnessFlowModel> Flows { get; set; } = [];
 
         /// <summary>
-        /// Gets or sets the harness name.
+        /// Gets or sets the harness type the run started.
         /// </summary>
         public string Harness { get; set; }
 
@@ -350,6 +319,11 @@ namespace G4.Services.Domain.V4.Harnesses
     /// <summary>
     /// Carries one flow the agent recorded during a harness run.
     /// </summary>
+    /// <remarks>
+    /// The name, result, and note describe the scenario the flow belongs to. The VS Code extension's local runner
+    /// fills them from its scenario ledger; the Hub leaves them empty, because its agent reports scenarios only in its
+    /// final answer.
+    /// </remarks>
     public sealed class HarnessFlowModel
     {
         #region *** Properties   ***
@@ -363,9 +337,30 @@ namespace G4.Services.Domain.V4.Harnesses
         public JsonNode Flow { get; set; }
 
         /// <summary>
+        /// Gets or sets the scenario name; empty when the runner does not know it.
+        /// </summary>
+        public string Name { get; set; }
+
+        /// <summary>
+        /// Gets or sets the agent's note on the scenario; empty when the runner does not know it.
+        /// </summary>
+        public string Note { get; set; }
+
+        /// <summary>
+        /// Gets or sets the name of the recorder the recording ran on.
+        /// </summary>
+        public string Recorder { get; set; }
+
+        /// <summary>
         /// Gets or sets the recording id the agent started and stopped.
         /// </summary>
         public string RecordingId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the agent's verdict on the scenario (passed, failed, or skipped); empty when the runner does
+        /// not know it.
+        /// </summary>
+        public string Result { get; set; }
 
         #endregion
     }

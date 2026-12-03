@@ -25,7 +25,7 @@ Every action of the G4 Hub REST API, one page per controller. Each page lists th
 | [OpenAI Proxy](openai-proxy.md) | `/api/v4/g4/openaiproxy` | Chat completions through the OpenAI-compatible backend | 5 |
 | [Recordings](recordings.md) | `/api/v4/g4/recordings` | Recording sessions. The guide is [Recording Automations](../recordings-api.md) | 6 |
 | [Recorders](recorders.md) | `/api/v4/g4/recorders` | The recorder registry and one MCP endpoint per registered recorder | 4 |
-| [Harnesses](harnesses.md) | `/api/v4/g4/harnesses` | Agent harness runs on the Hub machine, with each run's recorder route | 4 |
+| [Harnesses](harnesses.md) | `/api/v4/g4/harnesses` | Agent harness runs on the Hub machine, with one route per recorder of a run | 4 |
 | [MCP](mcp.md) | `/api/v4/g4/mcp` | MCP tool catalog sync. The MCP endpoint itself is served at `/api/v4/g4/mcp` | 1 |
 
 ## The ping route

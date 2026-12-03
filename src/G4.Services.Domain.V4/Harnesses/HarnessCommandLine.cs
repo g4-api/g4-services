@@ -16,8 +16,8 @@ namespace G4.Services.Domain.V4.Harnesses
     /// Compute-only, so every rule is unit tested without starting a process: the run writes the returned files and
     /// starts the process. The prompt is never part of the command line; every harness reads it from standard input,
     /// which keeps it out of process lists and away from command-line quoting. Each harness gets exactly the tool
-    /// servers the Hub names (its own <c>g4</c> server and, for a recording run, the run's recorder route), so a Hub
-    /// run never uses the tool servers or the computer-use tools of the Hub machine's own agent setup.
+    /// servers the Hub names (its own <c>g4</c> server and, for a recording run, one route per recorder), so a Hub run
+    /// never uses the tool servers or the computer-use tools of the Hub machine's own agent setup.
     /// </remarks>
     public static partial class HarnessCommandLine
     {
@@ -29,9 +29,9 @@ namespace G4.Services.Domain.V4.Harnesses
         public const string HubServerName = "g4";
 
         /// <summary>
-        /// The tool-server name of the run's recorder route in every harness configuration.
+        /// The start of the tool-server name of each recorder route; the recorder name follows it.
         /// </summary>
-        public const string RecorderServerName = "g4-recorder";
+        public const string RecorderServerPrefix = "g4-recorder-";
 
         /// <summary>
         /// The file, inside the run folder, that receives the agent's final answer when the harness writes one.
@@ -59,9 +59,19 @@ namespace G4.Services.Domain.V4.Harnesses
         #region *** Methods      ***
 
         /// <summary>
+        /// Gets the tool-server name of a recorder's route.
+        /// </summary>
+        /// <param name="recorder">The registered recorder name.</param>
+        /// <returns>The tool-server name, for example <c>g4-recorder-desk</c>.</returns>
+        public static string GetRecorderServerName(string recorder)
+        {
+            return RecorderServerPrefix + recorder;
+        }
+
+        /// <summary>
         /// Builds the launch of one harness run.
         /// </summary>
-        /// <param name="options">The harness, the chosen model and effort, the run folders, and the tool servers.</param>
+        /// <param name="options">The harness with its model and effort, the run folders, and the tool servers.</param>
         /// <returns>The arguments, the environment values, and the files to write before the process starts.</returns>
         /// <exception cref="ArgumentException">The harness type is unknown, or a Hermes base configuration already
         /// declares tool servers.</exception>
@@ -101,7 +111,7 @@ namespace G4.Services.Domain.V4.Harnesses
                     break;
 
                 default:
-                    var message = $"Harness '{options.Harness.Name}' has the unknown type '{options.Harness.Type}'.";
+                    var message = $"The harness type '{options.Harness.Type}' is unknown.";
                     throw new ArgumentException(message, paramName: nameof(options));
             }
 
@@ -130,8 +140,8 @@ namespace G4.Services.Domain.V4.Harnesses
         private static void SetClaudeLaunch(HarnessLaunchModel launch, HarnessLaunchOptions options)
         {
             launch.Arguments.AddRange(collection: ["--print", "--output-format", "stream-json", "--verbose"]);
-            AddOptional(launch.Arguments, name: "--model", value: options.Model);
-            AddOptional(launch.Arguments, name: "--effort", value: options.Effort);
+            AddOptional(launch.Arguments, name: "--model", value: options.Harness.Model);
+            AddOptional(launch.Arguments, name: "--effort", value: options.Harness.Effort);
 
             // Write the tool servers as HTTP servers into the run folder.
             var servers = new JsonObject();
@@ -160,11 +170,11 @@ namespace G4.Services.Domain.V4.Harnesses
         {
             var finalMessagePath = Path.Combine(options.RunFolder, FinalMessageFileName);
             launch.Arguments.AddRange(collection: ["exec", "--json", "--skip-git-repo-check", "-C", options.RunFolder, "-o", finalMessagePath]);
-            AddOptional(launch.Arguments, name: "-m", value: options.Model);
+            AddOptional(launch.Arguments, name: "-m", value: options.Harness.Model);
 
-            if (!string.IsNullOrWhiteSpace(options.Effort))
+            if (!string.IsNullOrWhiteSpace(options.Harness.Effort))
             {
-                launch.Arguments.AddRange(collection: ["-c", $"model_reasoning_effort={options.Effort}"]);
+                launch.Arguments.AddRange(collection: ["-c", $"model_reasoning_effort={options.Harness.Effort}"]);
             }
 
             // Declare each tool server as a streamable HTTP server, quoted as a TOML string.
@@ -182,8 +192,8 @@ namespace G4.Services.Domain.V4.Harnesses
         private static void SetHermesLaunch(HarnessLaunchModel launch, HarnessLaunchOptions options)
         {
             launch.Arguments.AddRange(collection: ["chat", "--query-file", "-", "--format", "stream-json", "--yolo"]);
-            AddOptional(launch.Arguments, name: "-m", value: options.Model);
-            AddOptional(launch.Arguments, name: "--reasoning", value: options.Effort);
+            AddOptional(launch.Arguments, name: "-m", value: options.Harness.Model);
+            AddOptional(launch.Arguments, name: "--reasoning", value: options.Harness.Effort);
             launch.Arguments.AddRange(collection: ["--in", options.RunFolder]);
 
             // Refuse a base configuration that already declares tool servers: a second block is invalid YAML, and the
@@ -191,8 +201,8 @@ namespace G4.Services.Domain.V4.Harnesses
             var baseConfiguration = options.HermesBaseConfiguration ?? string.Empty;
             if (HermesServersPattern().IsMatch(input: baseConfiguration))
             {
-                var message = $"Harness '{options.Harness.Name}' has a Hermes configuration that declares mcp_servers; " +
-                    "remove them, because a Hub run uses only the Hub's tool servers.";
+                var message = "The Hermes base configuration declares mcp_servers; remove them, because a Hub run uses " +
+                    "only the Hub's tool servers.";
                 throw new ArgumentException(message, paramName: nameof(options));
             }
 
@@ -204,10 +214,9 @@ namespace G4.Services.Domain.V4.Harnesses
             launch.Files[Path.Combine(options.HermesHome, HermesConfigFileName)] = configuration;
 
             var runtime = options.Harness.Environment?.GetValueOrDefault(key: HermesRuntimeVariable);
-            var baseHome = options.Harness.Environment?.GetValueOrDefault(key: HermesHomeVariable);
             launch.Environment[HermesHomeVariable] = options.HermesHome;
             launch.Environment[HermesRuntimeVariable] = string.IsNullOrWhiteSpace(runtime)
-                ? baseHome ?? string.Empty
+                ? options.HermesBaseHome ?? string.Empty
                 : runtime;
         }
 
@@ -219,8 +228,8 @@ namespace G4.Services.Domain.V4.Harnesses
         )
         {
             launch.Arguments.AddRange(collection: ["run", "--format", "json", "--dir", options.RunFolder]);
-            AddOptional(launch.Arguments, name: "--model", value: options.Model);
-            AddOptional(launch.Arguments, name: "--variant", value: options.Effort);
+            AddOptional(launch.Arguments, name: "--model", value: options.Harness.Model);
+            AddOptional(launch.Arguments, name: "--variant", value: options.Harness.Effort);
 
             // Declare each tool server as an enabled remote server.
             var servers = new JsonObject();
@@ -258,14 +267,15 @@ namespace G4.Services.Domain.V4.Harnesses
         #region *** Properties   ***
 
         /// <summary>
-        /// Gets or sets the reasoning effort; empty for the tool's own default.
-        /// </summary>
-        public string Effort { get; set; }
-
-        /// <summary>
-        /// Gets or sets the harness to launch.
+        /// Gets or sets the harness to launch: its type, extra arguments, and environment.
         /// </summary>
         public HarnessDefinitionModel Harness { get; set; }
+
+        /// <summary>
+        /// Gets or sets the Hermes base home, the shared runtime unless the harness names another; used only for a
+        /// Hermes harness.
+        /// </summary>
+        public string HermesBaseHome { get; set; }
 
         /// <summary>
         /// Gets or sets the text of the Hermes base home's configuration; used only for a Hermes harness.
@@ -276,11 +286,6 @@ namespace G4.Services.Domain.V4.Harnesses
         /// Gets or sets the run's own Hermes home; used only for a Hermes harness.
         /// </summary>
         public string HermesHome { get; set; }
-
-        /// <summary>
-        /// Gets or sets the model; empty for the tool's own default.
-        /// </summary>
-        public string Model { get; set; }
 
         /// <summary>
         /// Gets or sets the absolute run folder the agent works in.

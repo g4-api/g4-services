@@ -2,7 +2,6 @@ using G4.Services.Domain.V4.Harnesses;
 using G4.Services.Domain.V4.Recordings;
 using G4.Services.Domain.V4.Repositories;
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
@@ -20,12 +19,13 @@ namespace G4.Services.UnitTests.Harnesses
     [TestCategory("UnitTest")]
     public sealed class HarnessesRepositoryTests
     {
-        // A fake Claude harness that reads the brief and answers at once with an init and a successful result.
+        // A fake Claude harness that reads the brief and answers at once with an init and a successful result whose
+        // answer is the G4_TEST_ANSWER environment value, so a test sees the request environment reach the process.
         private const string AnsweringScript =
             "@echo off\r\n" +
             "findstr \"^\" >nul\r\n" +
             "echo {\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-1\",\"tools\":[],\"skills\":[],\"mcp_servers\":[]}\r\n" +
-            "echo {\"type\":\"result\",\"result\":\"done\",\"is_error\":false}\r\n";
+            "echo {\"type\":\"result\",\"result\":\"%G4_TEST_ANSWER%\",\"is_error\":false}\r\n";
 
         // A fake Claude harness that reads the brief and then waits about a minute, long enough to be stopped.
         private const string WaitingScript =
@@ -36,94 +36,80 @@ namespace G4.Services.UnitTests.Harnesses
         // Bounds every wait on a run in these tests, so a broken run fails the test instead of hanging it.
         private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(seconds: 30);
 
-        [TestMethod(DisplayName = "Verify that only harnesses with a valid name, a known type, and an executable are " +
-            "configured, and that names resolve without regard to case.")]
-        public void ConfiguredHarnessesTest()
+        [TestMethod(DisplayName = "Verify that the harness types are listed in name order.")]
+        public void GetHarnessTypesTest()
         {
-            // Arrange: one valid harness, one of an unknown type, one without an executable, and a repeated name.
-            var configuration = NewConfiguration(
-                ("G4:Harnesses:0:Name", "claude-main"),
-                ("G4:Harnesses:0:Type", "Claude"),
-                ("G4:Harnesses:0:Executable", "claude.exe"),
-                ("G4:Harnesses:0:Models:0", "opus"),
-                ("G4:Harnesses:1:Name", "copilot"),
-                ("G4:Harnesses:1:Type", "copilot"),
-                ("G4:Harnesses:1:Executable", "copilot.exe"),
-                ("G4:Harnesses:2:Name", "hermes"),
-                ("G4:Harnesses:2:Type", "hermes"),
-                ("G4:Harnesses:3:Name", "CLAUDE-MAIN"),
-                ("G4:Harnesses:3:Type", "codex"),
-                ("G4:Harnesses:3:Executable", "codex.exe")
+            // Act: list the types.
+            var types = new HarnessesRepository(recorders: new FakeRecorders()).GetHarnessTypes();
+
+            // Assert: all four types, in name order.
+            CollectionAssert.AreEqual(
+                expected: new[] { "claude", "codex", "hermes", "opencode" },
+                actual: types.ToArray()
             );
-
-            // Act: build the repository, which reads the harnesses once.
-            var subject = new HarnessesRepository(recorders: new FakeRecorders(), configuration);
-            var harnesses = subject.GetHarnesses();
-
-            // Assert: only the first valid entry is configured, with its type normalized and its models listed.
-            Assert.HasCount(expected: 1, collection: harnesses);
-            Assert.AreEqual(expected: "claude", actual: harnesses[0].Type);
-            CollectionAssert.AreEqual(expected: new[] { "opus" }, actual: harnesses[0].Models);
-
-            // Assert: the name resolves without regard to case.
-            Assert.IsTrue(
-                condition: subject.TryGetHarness(name: "Claude-Main", harness: out var harness)
-            );
-            Assert.AreEqual(expected: "claude.exe", actual: harness.Executable);
         }
 
-        [TestMethod(DisplayName = "Verify that a run without a prompt, with an unknown recorder, or recording without " +
-            "authentication is refused before anything starts.")]
+        [TestMethod(DisplayName = "Verify that a run with an unknown harness type, without a prompt, with an unknown or " +
+            "repeated recorder, recording without authentication, or with an executable that cannot be found is refused " +
+            "before anything starts.")]
         #region *** Data Set ***
-        [DataRow("", "", false)]
-        [DataRow("Record the login.", "ghost", true)]
-        [DataRow("Record the login.", "desk", false)]
+        [DataRow("copilot", "Record the login.", "", false, "")]
+        [DataRow("claude", "", "", false, "")]
+        [DataRow("claude", "Record the login.", "ghost", true, "")]
+        [DataRow("claude", "Record the login.", "desk", false, "")]
+        [DataRow("claude", "Record the login.", "desk,DESK", true, "")]
+        [DataRow("claude", "Record the login.", "", false, @"C:\g4-missing\claude.exe")]
+        [DataRow("claude", "Record the login.", "", false, "g4-no-such-harness")]
         #endregion
         public void StartRunRejectsInvalidRequestTest(
+            string type,
             string prompt,
-            string recorder,
-            bool hasAuthentication
+            string recorders,
+            bool hasAuthentication,
+            string executable
         )
         {
-            // Arrange: a repository with the desk recorder registered.
-            var subject = new HarnessesRepository(
-                recorders: new FakeRecorders(),
-                configuration: NewConfiguration()
+            // Arrange: a repository with the desk and lab recorders registered.
+            var subject = new HarnessesRepository(recorders: new FakeRecorders());
+            var request = NewRequest(
+                executable,
+                prompt,
+                recorders,
+                hasAuthentication
             );
-            var request = NewRequest(prompt, recorder, hasAuthentication);
+            request.Harness.Type = type;
 
             // Act and assert: the request is refused with an argument error.
             Assert.ThrowsExactly<ArgumentException>(action: () => subject.StartRun(
-                harness: NewHarness(scriptPath: "unused.cmd"),
                 request,
                 hubUrl: "http://localhost:1"
             ));
         }
 
-        [TestMethod(DisplayName = "Verify that a run streams the harness events, ends with a completed result, and " +
-            "removes its folder and its table entry.")]
+        [TestMethod(DisplayName = "Verify that a run streams the harness events, passes the request environment to the " +
+            "process, ends with a completed result, and removes its folder and its table entry.")]
         public async Task CompletedRunTestAsync()
         {
-            // Arrange: a fake harness that answers at once.
+            // Arrange: a fake harness that answers at once with the value of its environment.
             var scriptFolder = NewScriptFolder();
             try
             {
-                var scriptPath = WriteScript(scriptFolder, text: AnsweringScript);
-                var subject = new HarnessesRepository(
-                    recorders: new FakeRecorders(),
-                    configuration: NewConfiguration()
+                var scriptPath = WriteScript(
+                    scriptFolder,
+                    fileName: "harness.cmd",
+                    text: AnsweringScript
                 );
+                var subject = new HarnessesRepository(recorders: new FakeRecorders());
+                var request = NewRequest(
+                    executable: scriptPath,
+                    prompt: "Say done.",
+                    recorders: "",
+                    hasAuthentication: false
+                );
+                request.Harness.Environment = new Dictionary<string, string> { ["G4_TEST_ANSWER"] = "done" };
 
                 // Act: start a session run and collect every event until the stream closes.
-                using var run = subject.StartRun(
-                    harness: NewHarness(scriptPath),
-                    request: NewRequest(
-                        prompt: "Say done.",
-                        recorder: "",
-                        hasAuthentication: false
-                    ),
-                    hubUrl: "http://localhost:1"
-                );
+                using var run = subject.StartRun(request, hubUrl: "http://localhost:1");
                 var kinds = await ReadEventKindsAsync(run);
                 var result = await run.Completion.WaitAsync(timeout: RunTimeout);
 
@@ -133,10 +119,11 @@ namespace G4.Services.UnitTests.Harnesses
                     actual: kinds
                 );
 
-                // Assert: the result reports success with the agent's answer.
+                // Assert: the result reports success with the answer the environment carried, and names the type.
                 Assert.AreEqual(expected: HarnessRunStatuses.Completed, actual: result.Status);
                 Assert.AreEqual(expected: "done", actual: result.FinalMessage);
                 Assert.AreEqual(expected: 0, actual: result.ExitCode);
+                Assert.AreEqual(expected: HarnessTypes.Claude, actual: result.Harness);
 
                 // Assert: nothing is kept after the run: no folder and no table entry.
                 Assert.IsFalse(condition: Directory.Exists(path: run.RootFolder));
@@ -149,48 +136,108 @@ namespace G4.Services.UnitTests.Harnesses
             }
         }
 
-        [TestMethod(DisplayName = "Verify that a recording run applies its own recording settings, keeps the recorder " +
-            "busy, and stops and keeps an open recording when the run is stopped.")]
+        [TestMethod(DisplayName = "Verify that a harness without an executable runs the type's own command from the " +
+            "PATH.")]
+        public async Task PathExecutableTestAsync()
+        {
+            // Arrange: a fake claude command in a folder placed first on the PATH, and a request without an executable.
+            var scriptFolder = NewScriptFolder();
+            var path = Environment.GetEnvironmentVariable(variable: "PATH");
+            try
+            {
+                var scriptPath = WriteScript(
+                    scriptFolder,
+                    fileName: "claude.cmd",
+                    text: AnsweringScript
+                );
+                Environment.SetEnvironmentVariable(
+                    variable: "PATH",
+                    value: scriptFolder + Path.PathSeparator + path
+                );
+                var subject = new HarnessesRepository(recorders: new FakeRecorders());
+                var request = NewRequest(
+                    executable: "",
+                    prompt: "Say done.",
+                    recorders: "",
+                    hasAuthentication: false
+                );
+
+                // Act: start the run and wait for its result.
+                using var run = subject.StartRun(request, hubUrl: "http://localhost:1");
+                var result = await run.Completion.WaitAsync(timeout: RunTimeout);
+
+                // Assert: the run started the command found on the PATH and completed.
+                Assert.AreEqual(
+                    expected: Path.GetFullPath(path: scriptPath),
+                    actual: Path.GetFullPath(path: run.Executable),
+                    ignoreCase: true
+                );
+                Assert.AreEqual(expected: HarnessRunStatuses.Completed, actual: result.Status);
+            }
+            finally
+            {
+                // Cleanup: restore the PATH and remove the fake command.
+                Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+                Directory.Delete(path: scriptFolder, recursive: true);
+            }
+        }
+
+        [TestMethod(DisplayName = "Verify that a run with two recorders routes each recorder by name, applies its own " +
+            "recording settings, keeps both recorders busy, and stops and keeps an open recording when stopped.")]
         public async Task StoppedRecordingRunTestAsync()
         {
             // Arrange: a fake harness that waits, and a fake recorder leg that answers starts and stops.
             var scriptFolder = NewScriptFolder();
             try
             {
-                var scriptPath = WriteScript(scriptFolder, text: WaitingScript);
+                var scriptPath = WriteScript(
+                    scriptFolder,
+                    fileName: "harness.cmd",
+                    text: WaitingScript
+                );
                 var recorders = new FakeRecorders();
-                var subject = new HarnessesRepository(recorders, configuration: NewConfiguration());
+                var subject = new HarnessesRepository(recorders);
                 using var run = subject.StartRun(
-                    harness: NewHarness(scriptPath),
                     request: NewRequest(
+                        executable: scriptPath,
                         prompt: "Record the login.",
-                        recorder: "desk",
+                        recorders: "desk,lab",
                         hasAuthentication: true
                     ),
                     hubUrl: "http://localhost:1"
                 );
 
-                // Act: start a recording through the run's route with settings the agent made up.
+                // Act: start a recording on the lab route with settings the agent made up.
                 var startRequest = NewToolCall(toolName: "g4.StartRecording", arguments: new JsonObject
                 {
                     ["settings"] = new JsonObject { ["authentication"] = new JsonObject { ["token"] = "made-up" } }
                 });
                 await subject.InvokeMcpAsync(
                     run,
+                    recorder: "lab",
                     request: startRequest,
                     cancellationToken: CancellationToken.None
                 );
 
-                // Assert: the recorder received the run's token, never the agent's.
-                var forwardedToken = recorders.Calls[0]["params"]["arguments"]["settings"]["authentication"]["token"];
+                // Assert: the lab recorder received the run's token, never the agent's.
+                var forwardedToken = recorders.Calls[0].Request["params"]["arguments"]["settings"]["authentication"]["token"];
+                Assert.AreEqual(expected: "lab", actual: recorders.Calls[0].Recorder);
                 Assert.AreEqual(expected: "run-token", actual: forwardedToken.GetValue<string>());
 
-                // Assert: the recorder serves one run at a time.
+                // Assert: a recorder the run does not record with has no route.
+                await Assert.ThrowsExactlyAsync<ArgumentException>(action: () => subject.InvokeMcpAsync(
+                    run,
+                    recorder: "ghost",
+                    request: startRequest,
+                    cancellationToken: CancellationToken.None
+                ));
+
+                // Assert: each recorder serves one run at a time.
                 Assert.ThrowsExactly<InvalidOperationException>(action: () => subject.StartRun(
-                    harness: NewHarness(scriptPath),
                     request: NewRequest(
+                        executable: scriptPath,
                         prompt: "Record again.",
-                        recorder: "desk",
+                        recorders: "desk",
                         hasAuthentication: true
                     ),
                     hubUrl: "http://localhost:1"
@@ -200,19 +247,21 @@ namespace G4.Services.UnitTests.Harnesses
                 var isStopped = subject.StopRun(id: run.Id);
                 var result = await run.Completion.WaitAsync(timeout: RunTimeout);
 
-                // Assert: the run ended as stopped, and the open recording was stopped and kept.
+                // Assert: the run ended as stopped, and the open recording was stopped on its recorder and kept.
                 Assert.IsTrue(condition: isStopped);
                 Assert.AreEqual(expected: HarnessRunStatuses.Stopped, actual: result.Status);
                 Assert.IsNull(value: result.ExitCode);
                 Assert.HasCount(expected: 1, collection: result.Flows);
                 Assert.AreEqual(expected: "rec-1", actual: result.Flows[0].RecordingId);
+                Assert.AreEqual(expected: "lab", actual: result.Flows[0].Recorder);
                 Assert.AreEqual(
                     expected: "flow-of-rec-1",
                     actual: result.Flows[0].Flow["name"].GetValue<string>()
                 );
+                Assert.AreEqual(expected: "lab", actual: recorders.Calls[^1].Recorder);
                 Assert.AreEqual(
                     expected: "g4.StopRecording",
-                    actual: recorders.Calls[^1]["params"]["name"].GetValue<string>()
+                    actual: recorders.Calls[^1].Request["params"]["name"].GetValue<string>()
                 );
             }
             finally
@@ -222,37 +271,25 @@ namespace G4.Services.UnitTests.Harnesses
             }
         }
 
-        // Builds a configuration from key-value pairs.
-        private static IConfiguration NewConfiguration(params (string Key, string Value)[] values)
-        {
-            var data = values.Select(selector: item => KeyValuePair.Create(item.Key, item.Value));
-
-            return new ConfigurationBuilder()
-                .AddInMemoryCollection(initialData: data)
-                .Build();
-        }
-
-        // Builds a Claude harness that runs a fake script.
-        private static HarnessDefinitionModel NewHarness(string scriptPath)
-        {
-            return new HarnessDefinitionModel { Executable = scriptPath, Name = "fake", Type = HarnessTypes.Claude };
-        }
-
-        // Builds a run request; a recording request carries the run's own token.
+        // Builds a Claude run request; the recorders are comma separated, and a recording request carries the run's
+        // own token.
         private static HarnessRunRequestModel NewRequest(
+            string executable,
             string prompt,
-            string recorder,
+            string recorders,
             bool hasAuthentication
         )
         {
             var authentication = hasAuthentication
                 ? new RecordingAuthenticationModel { Token = "run-token" }
                 : null;
+            var splitOptions = StringSplitOptions.RemoveEmptyEntries;
 
             return new HarnessRunRequestModel
             {
+                Harness = new HarnessDefinitionModel { Executable = executable, Type = HarnessTypes.Claude },
                 Prompt = prompt,
-                Recorder = recorder,
+                Recorders = recorders.Split(separator: ',', options: splitOptions),
                 Recording = new RecordingSettingsModel { Authentication = authentication }
             };
         }
@@ -314,25 +351,32 @@ namespace G4.Services.UnitTests.Harnesses
             return false;
         }
 
-        // Writes the fake harness script into its folder and returns its path.
-        private static string WriteScript(string scriptFolder, string text)
+        // Writes a fake harness script into its folder and returns its path.
+        private static string WriteScript(
+            string scriptFolder,
+            string fileName,
+            string text
+        )
         {
-            var scriptPath = Path.Combine(scriptFolder, "harness.cmd");
+            var scriptPath = Path.Combine(scriptFolder, fileName);
             File.WriteAllText(path: scriptPath, contents: text);
 
             return scriptPath;
         }
 
-        // Stands in for the recorder leg: the desk recorder is registered, a start returns recording rec-1, and a stop
-        // returns a small flow. Every forwarded request is kept in call order.
+        // Stands in for the recorder leg: the desk and lab recorders are registered, a start returns recording rec-1,
+        // and a stop returns a small flow. Every forwarded request is kept in call order with its recorder name.
         private sealed class FakeRecorders : IRecordersRepository
         {
-            // The requests forwarded to the recorder, in call order.
-            public List<JsonObject> Calls { get; } = [];
+            // The names the fake registry knows.
+            private static readonly string[] Names = ["desk", "lab"];
+
+            // The requests forwarded to the recorders, in call order.
+            public List<(string Recorder, JsonObject Request)> Calls { get; } = [];
 
             public IReadOnlyList<RecorderEndpointModel> GetRecorders()
             {
-                return [NewDesk()];
+                return [.. Names.Select(selector: NewRecorder)];
             }
 
             public Task<JsonNode> InvokeAsync(
@@ -344,7 +388,7 @@ namespace G4.Services.UnitTests.Harnesses
                 // Keep the request, then answer like the leg: a start returns its id, a stop returns the flow.
                 lock (Calls)
                 {
-                    Calls.Add(item: request.DeepClone().AsObject());
+                    Calls.Add(item: (recorder.Name, request.DeepClone().AsObject()));
                 }
 
                 var toolName = request["params"]?["name"]?.GetValue<string>();
@@ -373,23 +417,23 @@ namespace G4.Services.UnitTests.Harnesses
 
             public bool TryGetRecorder(string name, out RecorderEndpointModel recorder)
             {
-                // Only the desk recorder is registered.
-                var isDesk = string.Equals(
-                    a: name,
-                    b: "desk",
+                // Only the desk and lab recorders are registered, without regard to case.
+                var match = Names.FirstOrDefault(predicate: item => string.Equals(
+                    a: item,
+                    b: name,
                     comparisonType: StringComparison.OrdinalIgnoreCase
-                );
-                recorder = isDesk
-                    ? NewDesk()
-                    : null;
+                ));
+                recorder = match is null
+                    ? null
+                    : NewRecorder(name: match);
 
-                return isDesk;
+                return recorder is not null;
             }
 
-            // Builds the desk recorder entry.
-            private static RecorderEndpointModel NewDesk()
+            // Builds a registry entry for one fake recorder.
+            private static RecorderEndpointModel NewRecorder(string name)
             {
-                return new RecorderEndpointModel { BaseUrl = "http://machine-b:9955", Kind = "uia", Name = "desk" };
+                return new RecorderEndpointModel { BaseUrl = $"http://{name}:9955", Kind = "uia", Name = name };
             }
         }
     }

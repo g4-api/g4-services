@@ -35,7 +35,8 @@ namespace G4.Services.Hub.Api.V4.Controllers
 
         #region *** Fields       ***
 
-        // The domain service whose harnesses repository owns the configured harnesses and the running runs.
+        // The domain service whose harnesses repository owns the running runs and whose recorders repository names
+        // the registered recorders.
         private readonly IDomain _domain = domain;
 
         #endregion
@@ -51,15 +52,15 @@ namespace G4.Services.Hub.Api.V4.Controllers
         [SwaggerResponse(
             StatusCodes.Status200OK,
             description: Catalog.GetHarnesses.Responses.Ok,
-            type: typeof(IEnumerable<HarnessSummaryModel>),
+            type: typeof(IEnumerable<string>),
             contentTypes: MediaTypeNames.Application.Json
         )]
         public IActionResult GetHarnesses()
         {
-            return Ok(value: _domain.G4.Harnesses.GetHarnesses());
+            return Ok(value: _domain.G4.Harnesses.GetHarnessTypes());
         }
 
-        [HttpPost("runs/{id}/mcp")]
+        [HttpPost("runs/{id}/recorders/{name}/mcp")]
         [Consumes(MediaTypeNames.Application.Json)]
         [SwaggerOperation(
             Summary = Catalog.InvokeRunMcp.Summary,
@@ -87,6 +88,10 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 description: Catalog.InvokeRunMcp.Parameters.Id,
                 Required = true
             )] string id,
+            [SwaggerParameter(
+                description: Catalog.InvokeRunMcp.Parameters.Name,
+                Required = true
+            )] string name,
             [FromBody][Required][SwaggerRequestBody(
                 description: Catalog.InvokeRunMcp.Parameters.Request,
                 Required = true
@@ -94,25 +99,31 @@ namespace G4.Services.Hub.Api.V4.Controllers
             CancellationToken cancellationToken
         )
         {
-            // A run that ended or never existed is an ordinary outcome: answer 404 with a body.
+            // A run that ended, never existed, or does not record with the recorder is an ordinary outcome: answer
+            // 404 with a body.
             var isRecordingRun = _domain.G4.Harnesses.TryGetRun(
                 id,
                 run: out var run
-            ) && run.Recorder is not null;
+            ) && run.TryGetRecorder(name, recorder: out _);
             if (!isRecordingRun)
             {
                 return NotFound(
                     value: NewNotFoundError(
                         controller: this,
                         name: "id",
-                        value: $"Run '{id}' has no recorder route."
+                        value: $"Run '{id}' has no route for recorder '{name}'."
                     )
                 );
             }
 
             // Route the request through the run, which applies its recording settings and keeps the stopped flows.
             var response = await _domain.G4.Harnesses
-                .InvokeMcpAsync(run, request, cancellationToken)
+                .InvokeMcpAsync(
+                    run,
+                    recorder: name,
+                    request,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
             // A notification has no response body; acknowledge it as the recorders themselves do.
@@ -121,7 +132,7 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 : Ok(value: response);
         }
 
-        [HttpPost("{name}/runs")]
+        [HttpPost("runs")]
         [Consumes(MediaTypeNames.Application.Json)]
         [Produces(EventStreamMediaType, MediaTypeNames.Application.Json)]
         [SwaggerOperation(
@@ -154,23 +165,24 @@ namespace G4.Services.Hub.Api.V4.Controllers
             contentTypes: MediaTypeNames.Application.ProblemJson
         )]
         public async Task StartRunAsync(
-            [SwaggerParameter(
-                description: Catalog.StartRun.Parameters.Name,
-                Required = true
-            )] string name,
             [FromBody][Required][SwaggerRequestBody(
                 description: Catalog.StartRun.Parameters.Request,
                 Required = true
             )] HarnessRunRequestModel request
         )
         {
-            // An unknown harness is an ordinary outcome: answer 404 with a body instead of failing the request.
-            if (!_domain.G4.Harnesses.TryGetHarness(name, harness: out var harness))
+            // An unknown recorder is an ordinary outcome: answer 404 with a body instead of failing the request.
+            var missing = request.Recorders?.FirstOrDefault(predicate: recorder =>
+                !string.IsNullOrWhiteSpace(recorder) && !_domain.G4.Recorders.TryGetRecorder(
+                    name: recorder,
+                    recorder: out _
+                ));
+            if (missing is not null)
             {
                 var error = NewNotFoundError(
                     controller: this,
-                    name: "name",
-                    value: $"Harness '{name}' is not configured."
+                    name: "recorders",
+                    value: $"Recorder '{missing}' is not registered."
                 );
                 await WriteJsonAsync(
                     response: Response,
@@ -184,7 +196,7 @@ namespace G4.Services.Hub.Api.V4.Controllers
             // Start the run; validation and busy-recorder failures surface as 400 and 409 through the error pipeline.
             // The harness runs on this machine, so it reaches the Hub over loopback on the port this request used.
             var hubUrl = $"{Request.Scheme}://localhost:{HttpContext.Connection.LocalPort}";
-            using var run = _domain.G4.Harnesses.StartRun(harness, request, hubUrl);
+            using var run = _domain.G4.Harnesses.StartRun(request, hubUrl);
 
             // Stop the run when the client goes away: nothing is kept, so there is nothing to reconnect to.
             var aborted = HttpContext.RequestAborted;
@@ -245,7 +257,7 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 );
         }
 
-        // Builds a 404 body that names the missing harness or run, so a client can tell a wrong name from a missing
+        // Builds a 404 body that names the missing recorder or run, so a client can tell a wrong name from a missing
         // route.
         private static GenericErrorModel NewNotFoundError(
             ControllerBase controller,
@@ -336,9 +348,9 @@ namespace G4.Services.Hub.Api.V4.Controllers
         {
             public const string Group = "Harnesses";
             public const string Tag = "Runs agent harnesses (Claude, Codex, OpenCode, and Hermes) on the {hub} machine " +
-                "for clients that reach only the {hub}. The harness sees and records the screen of a registered recorder " +
-                "through the {hub}, and its events and result come back in the response; the {hub} keeps nothing after a " +
-                "run ends.";
+                "for clients that reach only the {hub}. Each request carries its harness. The harness sees and records " +
+                "the screens of registered recorders through the {hub}, and its events and result come back in the " +
+                "response; the {hub} keeps nothing after a run ends.";
 
             // Holds wording reused by several routes; entries alias these constants instead of copying the text.
             private static class Common
@@ -347,26 +359,25 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 public const string RunNotFound = "No running run has this id.";
             }
 
-            // Wording of the route that lists the configured harnesses.
+            // Wording of the route that lists the harness types.
             public static class GetHarnesses
             {
-                public const string Summary = "List the configured harnesses";
-                public const string Description = "Returns every harness configured under G4:Harnesses in the {hub} " +
-                    "settings, ordered by name, with the models and efforts it offers. Executables, arguments, and " +
-                    "environment values are never listed.";
+                public const string Summary = "List the harness types";
+                public const string Description = "Returns the harness types the {hub} can run: claude, codex, hermes, " +
+                    "and opencode. A run request names one of them in its harness.";
 
                 // Response wording, one constant per status.
                 public static class Responses
                 {
-                    public const string Ok = "The configured harnesses.";
+                    public const string Ok = "The harness types, in name order.";
                 }
             }
 
             // Wording of a run's recorder route.
             public static class InvokeRunMcp
             {
-                public const string Summary = "Handle MCP JSON-RPC requests for one run's recorder";
-                public const string Description = "Serves the run's recorder to the harness: the recorder's tools are " +
+                public const string Summary = "Handle MCP JSON-RPC requests for one recorder of a run";
+                public const string Description = "Serves one of the run's recorders to the harness: its tools are " +
                     "forwarded as the recorder leg forwards them. g4.StartRecording runs with the run's recording " +
                     "settings in place of the caller's, and the flow of every g4.StopRecording is kept for the run's " +
                     "result. The route exists only while the run runs.";
@@ -375,6 +386,7 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 public static class Parameters
                 {
                     public const string Id = Common.RunId;
+                    public const string Name = "The name of one of the run's recorders.";
                     public const string Request = "The JSON-RPC request: method, id, and params.";
                 }
 
@@ -382,7 +394,8 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 public static class Responses
                 {
                     public const string Accepted = "A notification was acknowledged; it has no response body.";
-                    public const string NotFound = "No running recording run has this id.";
+                    public const string NotFound = "No running run has this id, or the run does not record with the " +
+                        "recorder.";
                     public const string Ok = "The JSON-RPC response, from the recorder or from the {hub}.";
                 }
             }
@@ -391,7 +404,8 @@ namespace G4.Services.Hub.Api.V4.Controllers
             public static class StartRun
             {
                 public const string Summary = "Run a harness";
-                public const string Description = "Starts the harness on the {hub} machine with the prompt and answers " +
+                public const string Description = "Starts the requested harness on the {hub} machine with the prompt " +
+                    "and answers " +
                     "with the run. By default the response is a Server-Sent Events stream: one event per message, named " +
                     "by its kind (run, session, ready, text, tool, error, flow, result), ending with a completed event " +
                     "that carries the result. With Accept: application/json the response is the result alone, once the " +
@@ -401,18 +415,18 @@ namespace G4.Services.Hub.Api.V4.Controllers
                 // Parameter wording, one constant per action parameter.
                 public static class Parameters
                 {
-                    public const string Name = "The harness name, as the harness list returns it.";
-                    public const string Request = "The prompt, optionally the model and effort, and for a recording run " +
-                        "the recorder name and the recording settings (G4 authentication and optional capture options).";
+                    public const string Request = "The harness (type, optional executable, arguments, environment, " +
+                        "model, and effort), the prompt, and for a recording run the recorder names and the recording " +
+                        "settings (G4 authentication and optional capture options).";
                 }
 
                 // Response wording, one constant per status.
                 public static class Responses
                 {
-                    public const string BadRequest = "The prompt is missing, the recorder is not registered, or a " +
-                        "recording run has no recording settings.";
-                    public const string Conflict = "The recorder already serves another run.";
-                    public const string NotFound = "No harness is configured under this name.";
+                    public const string BadRequest = "The harness type is unknown, the executable is not found, the " +
+                        "prompt is missing, a recorder is named twice, or a recording run has no recording settings.";
+                    public const string Conflict = "A recorder already serves another run.";
+                    public const string NotFound = "A recorder is not registered.";
                     public const string Ok = "The run events (text/event-stream) or the run result (application/json).";
                 }
             }

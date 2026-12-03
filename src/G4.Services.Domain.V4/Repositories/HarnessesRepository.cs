@@ -2,46 +2,36 @@ using G4.Services.Domain.V4.Harnesses;
 using G4.Services.Domain.V4.Recordings;
 using G4.Settings;
 
-using Microsoft.Extensions.Configuration;
-
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace G4.Services.Domain.V4.Repositories
 {
     /// <summary>
-    /// Keeps the configured harnesses and the running harness runs, and serves each run's recorder route.
+    /// Keeps the running harness runs and serves each run's recorder routes.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Harnesses are read once from the <c>G4:Harnesses</c> settings; an entry that cannot run is skipped, so one bad
-    /// line cannot stop the Hub from starting. Runs live in an in-memory table from their start until they end; a
-    /// recorder serves one run at a time, because it holds one open recording.
+    /// The Hub keeps no harness settings: every run request carries its harness, which is checked once when the run
+    /// starts. Runs live in an in-memory table from their start until they end; a recorder serves one run at a time,
+    /// because it holds one open recording.
     /// </para>
     /// <para>
-    /// A run's recorder route forwards to the run's recorder through the recorder leg. It applies the run's recording
-    /// settings to every start and keeps the flow of every stop, so the agent never handles the G4 credentials and the
-    /// flows reach the run's result even though the Hub keeps nothing afterwards.
+    /// Each recorder of a run has its own route, which forwards to that recorder through the recorder leg. The route
+    /// applies the run's recording settings to every start and keeps the flow of every stop, so the agent never handles
+    /// the G4 credentials and the flows reach the run's result even though the Hub keeps nothing afterwards.
     /// </para>
     /// </remarks>
     /// <param name="recorders">The recorder registry and leg the run routes forward through.</param>
-    /// <param name="configuration">The application configuration the harnesses are read from.</param>
-    public sealed partial class HarnessesRepository(
-        IRecordersRepository recorders,
-        IConfiguration configuration
-    )
-        : IHarnessesRepository, IDisposable
+    public sealed class HarnessesRepository(IRecordersRepository recorders) : IHarnessesRepository, IDisposable
     {
         #region *** Constants    ***
-
-        // Names the configuration section that lists the harnesses.
-        private const string ConfigurationSection = "G4:Harnesses";
 
         // Names the tool that starts a recording, as the recorder leg publishes it.
         private const string StartRecordingTool = "g4.StartRecording";
@@ -49,24 +39,15 @@ namespace G4.Services.Domain.V4.Repositories
         // Names the tool that stops a recording, as the recorder leg publishes it.
         private const string StopRecordingTool = "g4.StopRecording";
 
-        // Lists the harness types the Hub can run; an entry of another type is skipped.
-        private static readonly HashSet<string> Types = new(comparer: StringComparer.Ordinal)
-        {
-            HarnessTypes.Claude,
-            HarnessTypes.Codex,
-            HarnessTypes.Hermes,
-            HarnessTypes.OpenCode
-        };
+        // Lists the extensions a bare executable name is tried with on Windows when PATHEXT is not set.
+        private const string DefaultPathExtensions = ".COM;.EXE;.BAT;.CMD";
 
         #endregion
 
         #region *** Fields       ***
 
-        // Forwards the run routes' calls to the run's recorder and resolves recorder names.
+        // Forwards the run routes' calls to the run's recorders and resolves recorder names.
         private readonly IRecordersRepository _recorders = recorders;
-
-        // Holds the configured harnesses by name, without regard to case; read once and never changed.
-        private readonly Dictionary<string, HarnessDefinitionModel> _harnesses = NewHarnesses(configuration);
 
         // Holds the running runs by id; a run removes itself when it ends.
         private readonly Dictionary<string, HarnessRun> _runs = new(comparer: StringComparer.OrdinalIgnoreCase);
@@ -95,27 +76,15 @@ namespace G4.Services.Domain.V4.Repositories
         }
 
         /// <inheritdoc />
-        public IReadOnlyList<HarnessSummaryModel> GetHarnesses()
+        public IReadOnlyList<string> GetHarnessTypes()
         {
-            // Publish only the public part of each harness, ordered by name.
-            return _harnesses.Values
-                .OrderBy(
-                    keySelector: harness => harness.Name,
-                    comparer: StringComparer.OrdinalIgnoreCase
-                )
-                .Select(selector: harness => new HarnessSummaryModel
-                {
-                    Efforts = [.. harness.Efforts ?? []],
-                    Models = [.. harness.Models ?? []],
-                    Name = harness.Name,
-                    Type = harness.Type
-                })
-                .ToArray();
+            return [.. HarnessTypes.All];
         }
 
         /// <inheritdoc />
         public async Task<JsonNode> InvokeMcpAsync(
             HarnessRun run,
+            string recorder,
             JsonObject request,
             CancellationToken cancellationToken
         )
@@ -124,11 +93,11 @@ namespace G4.Services.Domain.V4.Repositories
             ArgumentNullException.ThrowIfNull(argument: run);
             ArgumentNullException.ThrowIfNull(argument: request);
 
-            // Report a session run as having no recorder; it was never given this route.
-            if (run.Recorder is null)
+            // Report a recorder the run does not record with; the run was never given its route.
+            if (!run.TryGetRecorder(name: recorder, recorder: out var endpoint))
             {
-                var message = $"Run {run.Id} records nothing, so it has no recorder route.";
-                throw new ArgumentException(message, paramName: nameof(run));
+                var message = $"Run {run.Id} does not record with recorder '{recorder}'.";
+                throw new ArgumentException(message, paramName: nameof(recorder));
             }
 
             // Replace the agent's start settings with the run's, so the credentials never pass through the agent.
@@ -141,7 +110,7 @@ namespace G4.Services.Domain.V4.Repositories
 
             // Forward through the recorder leg, which runs the recording tools through the Hub's sessions.
             var response = await _recorders.InvokeAsync(
-                recorder: run.Recorder,
+                recorder: endpoint,
                 request: forwarded,
                 cancellationToken
             )
@@ -150,41 +119,44 @@ namespace G4.Services.Domain.V4.Repositories
             // Note a started recording, so the run can stop it when the agent does not.
             if (isToolCall && toolName == StartRecordingTool)
             {
-                run.AddRecording(recordingId: ReadRecordingId(response));
+                run.AddRecording(recorder: endpoint.Name, recordingId: ReadRecordingId(response));
             }
 
             // Keep the flow of a stopped recording for the run's result.
             if (isToolCall && toolName == StopRecordingTool)
             {
-                AddStoppedFlow(run, request, response);
+                AddStoppedFlow(
+                    run,
+                    recorder: endpoint.Name,
+                    request,
+                    response
+                );
             }
 
             return response;
         }
 
         /// <inheritdoc />
-        public HarnessRun StartRun(
-            HarnessDefinitionModel harness,
-            HarnessRunRequestModel request,
-            string hubUrl
-        )
+        public HarnessRun StartRun(HarnessRunRequestModel request, string hubUrl)
         {
-            // Validate the request and resolve its recorder before claiming anything.
-            ArgumentNullException.ThrowIfNull(argument: harness);
-            var recorder = ResolveRecorder(instance: this, request);
+            // Validate the request, resolve its executable and recorders before claiming anything.
+            var executable = ResolveRequest(
+                instance: this,
+                request,
+                recorders: out var runRecorders
+            );
 
-            // Claim the recorder and register the run in one step, so two runs cannot share a recorder.
-            var run = new HarnessRun(harness, request, recorder);
+            // Claim the recorders and register the run in one step, so two runs cannot share a recorder.
+            var run = new HarnessRun(request, recorders: runRecorders, executable);
             lock (_syncRoot)
             {
-                var isBusy = recorder is not null && _runs.Values.Any(predicate: item =>
-                    item.Recorder?.Name.Equals(
-                        value: recorder.Name,
-                        comparisonType: StringComparison.OrdinalIgnoreCase
-                    ) == true);
-                if (isBusy)
+                var busy = runRecorders.FirstOrDefault(predicate: recorder => _runs.Values.Any(
+                    predicate: item => item.TryGetRecorder(name: recorder.Name, recorder: out _)
+                ));
+                if (busy is not null)
                 {
-                    var message = $"Recorder '{recorder.Name}' already serves another harness run; stop it or wait for it to end.";
+                    var message = $"Recorder '{busy.Name}' already serves another harness run; stop it or wait for it " +
+                        "to end.";
                     throw new InvalidOperationException(message);
                 }
 
@@ -200,15 +172,17 @@ namespace G4.Services.Domain.V4.Repositories
             // Stop the recordings the agent leaves open, so their flows still reach the result.
             run.Closing = item => StopOpenRecordingsAsync(instance: this, run: item);
 
-            // Give the agent the Hub's tools and, for a recording run, the run's own recorder route.
+            // Give the agent the Hub's tools and one route per recorder.
             var hubOrigin = hubUrl.TrimEnd(trimChar: '/');
             var toolServers = new Dictionary<string, string>
             {
                 [HarnessCommandLine.HubServerName] = $"{hubOrigin}/api/v4/g4/mcp"
             };
-            if (recorder is not null)
+            foreach (var recorder in runRecorders)
             {
-                toolServers[HarnessCommandLine.RecorderServerName] = $"{hubOrigin}/api/v4/g4/harnesses/runs/{run.Id}/mcp";
+                var serverName = HarnessCommandLine.GetRecorderServerName(recorder: recorder.Name);
+                var route = $"/api/v4/g4/harnesses/runs/{run.Id}/recorders/{recorder.Name}/mcp";
+                toolServers[serverName] = hubOrigin + route;
             }
 
             run.Start(toolServers);
@@ -231,19 +205,6 @@ namespace G4.Services.Domain.V4.Repositories
         }
 
         /// <inheritdoc />
-        public bool TryGetHarness(string name, out HarnessDefinitionModel harness)
-        {
-            // Report a blank name as not configured without consulting the table.
-            harness = null;
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return false;
-            }
-
-            return _harnesses.TryGetValue(key: name, value: out harness);
-        }
-
-        /// <inheritdoc />
         public bool TryGetRun(string id, out HarnessRun run)
         {
             // Report a blank id as not running without consulting the table.
@@ -260,7 +221,12 @@ namespace G4.Services.Domain.V4.Repositories
         }
 
         // Keeps the flow a successful stop returned. A stop that failed, such as an unknown id, keeps nothing.
-        private static void AddStoppedFlow(HarnessRun run, JsonObject request, JsonNode response)
+        private static void AddStoppedFlow(
+            HarnessRun run,
+            string recorder,
+            JsonObject request,
+            JsonNode response
+        )
         {
             var result = response?["result"];
             var isError = result?["isError"] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
@@ -272,30 +238,31 @@ namespace G4.Services.Domain.V4.Repositories
             // Prefer the structured flow; an empty recording returns the text "null" and no structured content.
             var flow = result["structuredContent"] ?? ReadTextContent(result);
             var recordingId = AutomationBuilder.ResolveText(value: request["params"]?["arguments"]?["id"]);
-            run.AddFlow(recordingId, flow);
+            run.AddFlow(recorder, recordingId, flow);
         }
 
-        // Reads the harnesses listed in configuration into a table. An entry without a valid name, a known type, or
-        // an executable is skipped, and a repeated name keeps its first entry.
-        private static Dictionary<string, HarnessDefinitionModel> NewHarnesses(IConfiguration configuration)
+        // Lists the files a bare executable name can stand for in one folder: the name itself when it has an extension
+        // or the Hub is not on Windows, and the name with each executable extension on Windows.
+        private static IEnumerable<string> GetCandidates(string folder, string name)
         {
-            var harnesses = new Dictionary<string, HarnessDefinitionModel>(comparer: StringComparer.OrdinalIgnoreCase);
-            var configured = configuration?.GetSection(key: ConfigurationSection).Get<HarnessDefinitionModel[]>() ?? [];
-
-            foreach (var harness in configured)
+            var hasExtension = Path.HasExtension(path: name);
+            if (hasExtension || !OperatingSystem.IsWindows())
             {
-                // Normalize the type, then keep only an entry that can run.
-                harness.Type = harness.Type?.Trim().ToLowerInvariant() ?? string.Empty;
-                var isValid = NamePattern().IsMatch(input: harness.Name ?? string.Empty)
-                    && Types.Contains(item: harness.Type)
-                    && !string.IsNullOrWhiteSpace(harness.Executable);
-                if (isValid)
-                {
-                    harnesses.TryAdd(key: harness.Name, value: harness);
-                }
+                yield return Path.Combine(folder, name);
             }
 
-            return harnesses;
+            if (!OperatingSystem.IsWindows())
+            {
+                yield break;
+            }
+
+            // Try each Windows executable extension, so `claude` finds `claude.cmd` or `claude.exe`.
+            var extensions = Environment.GetEnvironmentVariable(variable: "PATHEXT") ?? DefaultPathExtensions;
+            var splitOptions = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+            foreach (var extension in extensions.Split(separator: ';', options: splitOptions))
+            {
+                yield return Path.Combine(folder, name + extension);
+            }
         }
 
         // Builds the forwarded start request: the agent's request with its settings replaced by the run's recording
@@ -339,7 +306,7 @@ namespace G4.Services.Domain.V4.Repositories
             }
         }
 
-        // Removes an ended run from the table, which frees its recorder for the next run.
+        // Removes an ended run from the table, which frees its recorders for the next run.
         private static void RemoveRun(HarnessesRepository instance, HarnessRun run)
         {
             lock (instance._syncRoot)
@@ -348,15 +315,70 @@ namespace G4.Services.Domain.V4.Repositories
             }
         }
 
-        // Validates the run request and resolves its recorder: the prompt is required, a named recorder must be
-        // registered, and a recording run needs recording settings with authentication. Returns null for a session
-        // that records nothing; throws ArgumentException against the request otherwise.
-        private static RecorderEndpointModel ResolveRecorder(
+        // Resolves the harness executable to a full path: the given path when it names a file, else the name (or the
+        // type's own command when none is given) looked up on the Hub's PATH. Throws ArgumentException against the
+        // request when no file is found, so the run is refused before anything starts.
+        private static string ResolveExecutable(HarnessDefinitionModel harness)
+        {
+            var name = string.IsNullOrWhiteSpace(harness.Executable)
+                ? harness.Type
+                : harness.Executable.Trim();
+
+            // A path with a folder names one file: it exists, or the run is refused.
+            var hasFolder = name.Contains(value: Path.DirectorySeparatorChar)
+                || name.Contains(value: Path.AltDirectorySeparatorChar);
+            if (hasFolder)
+            {
+                if (File.Exists(path: name))
+                {
+                    return Path.GetFullPath(path: name);
+                }
+
+                var message = $"The harness executable '{name}' was not found on the Hub machine.";
+                throw new ArgumentException(message, paramName: "request");
+            }
+
+            // A bare name is looked up on the PATH, in PATH order.
+            var folders = (Environment.GetEnvironmentVariable(variable: "PATH") ?? string.Empty)
+                .Split(
+                    separator: Path.PathSeparator,
+                    options: StringSplitOptions.RemoveEmptyEntries
+                )
+                .Select(selector: folder => folder.Trim().Trim(trimChar: '"'));
+            var match = folders
+                .SelectMany(selector: folder => GetCandidates(folder, name))
+                .FirstOrDefault(predicate: File.Exists);
+            if (match is null)
+            {
+                var message = $"The harness executable '{name}' was not found on the Hub's PATH; set the executable " +
+                    "path in the request.";
+                throw new ArgumentException(message, paramName: "request");
+            }
+
+            return match;
+        }
+
+        // Validates the run request and resolves its executable and recorders: the harness and its type, the prompt,
+        // every recorder registered and named once, and recording settings with authentication for a recording run.
+        // Returns the executable path; throws ArgumentException against the request otherwise.
+        private static string ResolveRequest(
             HarnessesRepository instance,
-            HarnessRunRequestModel request
+            HarnessRunRequestModel request,
+            out IReadOnlyList<RecorderEndpointModel> recorders
         )
         {
             ArgumentNullException.ThrowIfNull(argument: request);
+
+            // Require a harness of a known type; the type selects the command line and the output reader.
+            var type = request.Harness?.Type?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (!HarnessTypes.All.Contains(value: type))
+            {
+                var types = string.Join(separator: ", ", value: HarnessTypes.All);
+                var message = $"A harness run needs a harness type: {types}.";
+                throw new ArgumentException(message, paramName: nameof(request));
+            }
+
+            request.Harness.Type = type;
 
             // Require a prompt; an empty brief gives the agent nothing to do.
             if (string.IsNullOrWhiteSpace(request.Prompt))
@@ -365,41 +387,50 @@ namespace G4.Services.Domain.V4.Repositories
                 throw new ArgumentException(message, paramName: nameof(request));
             }
 
-            // A session without a recorder needs nothing else.
-            if (string.IsNullOrWhiteSpace(request.Recorder))
+            // Resolve every recorder once, so each route aims at a registered address.
+            var names = request.Recorders?.Where(predicate: name => !string.IsNullOrWhiteSpace(name)).ToArray() ?? [];
+            var resolved = new List<RecorderEndpointModel>();
+            foreach (var name in names)
             {
-                return null;
-            }
+                var isRepeated = resolved.Any(predicate: item => item.Name.Equals(
+                    value: name,
+                    comparisonType: StringComparison.OrdinalIgnoreCase
+                ));
+                if (isRepeated)
+                {
+                    var message = $"Recorder '{name}' is named more than once.";
+                    throw new ArgumentException(message, paramName: nameof(request));
+                }
 
-            // Require a registered recorder, so the run route never aims at an unknown address.
-            var isRegistered = instance._recorders.TryGetRecorder(
-                name: request.Recorder,
-                recorder: out var recorder
-            );
-            if (!isRegistered)
-            {
-                var message = $"Recorder '{request.Recorder}' is not registered.";
-                throw new ArgumentException(message, paramName: nameof(request));
+                if (!instance._recorders.TryGetRecorder(name, recorder: out var recorder))
+                {
+                    var message = $"Recorder '{name}' is not registered.";
+                    throw new ArgumentException(message, paramName: nameof(request));
+                }
+
+                resolved.Add(item: recorder);
             }
 
             // Require the authentication every recording start needs, before the agent spends any time.
-            if (request.Recording?.Authentication is null)
+            if (resolved.Count > 0 && request.Recording?.Authentication is null)
             {
                 var message = "A recording run needs recording settings with the G4 authentication.";
                 throw new ArgumentException(message, paramName: nameof(request));
             }
 
-            return recorder;
+            recorders = resolved;
+
+            return ResolveExecutable(harness: request.Harness);
         }
 
-        // Stops every recording the agent left open through the run's recorder route, so the flows still reach the
-        // result. A stop that fails is skipped; the recordings repository reports it.
+        // Stops every recording the agent left open through its recorder route, so the flows still reach the result.
+        // A stop that fails is skipped; the recordings repository reports it.
         private static async Task StopOpenRecordingsAsync(
             HarnessesRepository instance,
             HarnessRun run
         )
         {
-            foreach (var recordingId in run.GetOpenRecordings())
+            foreach (var (recorder, recordingId) in run.GetOpenRecordings())
             {
                 // Stop through the same route the agent uses, so the flow is kept like any other.
                 var request = new JsonObject
@@ -415,15 +446,12 @@ namespace G4.Services.Domain.V4.Repositories
                 };
                 await instance.InvokeMcpAsync(
                     run,
+                    recorder,
                     request,
                     cancellationToken: CancellationToken.None
                 ).ConfigureAwait(false);
             }
         }
-
-        // Accepts the harness names that are safe as one route segment.
-        [GeneratedRegex(pattern: "^[A-Za-z0-9_.-]{1,64}$")]
-        private static partial Regex NamePattern();
 
         #endregion
     }
