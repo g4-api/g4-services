@@ -143,6 +143,10 @@ namespace G4.Services.Domain.V4
             // the recorder leg; it runs recordings through the recordings repository registered above.
             builder.Services.AddSingleton<IRecordersRepository, RecordersRepository>();
 
+            // Register the harnesses repository as a singleton so the runs API and each run's recorder route share
+            // one run table; host shutdown disposes it, which stops every running harness.
+            builder.Services.AddSingleton<IHarnessesRepository, HarnessesRepository>();
+
             // Register the flows repository over the G4 client's flows client so REST and MCP share one contract.
             builder.Services.AddSingleton<IFlowsRepository>(implementationFactory: provider =>
                 new FlowsRepository(flows: provider.GetRequiredService<G4Client>().Flows));
