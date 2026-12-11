@@ -1,0 +1,15 @@
+/*
+ * G4 copy and paste layout: the notice sits centered at the bottom of the page, over the canvas, and
+ * lets the pointer through, since it has nothing to click.
+ */
+.g4-copy-paste__notice {
+    bottom: 2rem;
+    left: 50%;
+    max-width: min(32rem, calc(100vw - 2rem));
+    padding: 0.75rem 1rem;
+    pointer-events: none;
+    position: fixed;
+    transform: translateX(-50%);
+    width: max-content;
+    z-index: 2000000000;
+}

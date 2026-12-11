@@ -1,0 +1,12 @@
+/*
+ * G4 copy and paste parameters, mapped to the canvas theme (every theme file,
+ * designer-blueprint-parameters*.css, defines them). The notice takes the right-click menu's colors, so
+ * it reads as the answer to the menu's Paste.
+ */
+:root {
+    --g4-copy-paste-notice-background: var(--context-menu-background);
+    --g4-copy-paste-notice-border-radius: var(--border-radius);
+    --g4-copy-paste-notice-font: var(--context-menu-font);
+    --g4-copy-paste-notice-foreground: var(--context-menu-color);
+    --g4-copy-paste-notice-shadow: var(--context-menu-box-shadow);
+}

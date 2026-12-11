@@ -2,6 +2,19 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- The designer can disable any step: an action, a region, a Job, a Stage or a Parallel container. Right-click the step
+  and choose **Disable**. A disabled step is dimmed, carries a badge, stays in the saved automation, and is left out of
+  the runs the designer starts. A disabled region switches off everything inside it. A run with nothing left is refused.
+- The designer can copy and paste a step with everything inside it, from the right-click menu or with `Ctrl+C` and
+  `Ctrl+V`. The copy is kept on the system clipboard, so it can be pasted in another tab or in VS Code.
+- `capabilities` follows the W3C style. Rules, jobs, stages and Parallel entries keep any `<vendor>:options` block when
+  the designer opens and saves an automation; `sqd:options` is the designer's own. See
+  [Automation API](rest-api/automation.md).
+
 ## 2026.12.04.95
 
 ### Added

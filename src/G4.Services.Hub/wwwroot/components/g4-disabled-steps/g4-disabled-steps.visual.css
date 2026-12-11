@@ -1,0 +1,20 @@
+/*
+ * G4 disabled steps visual language. A disabled step is dimmed with everything inside it, but its own
+ * badges stay clear, so the "blocked" sign can be read. A disabled step inside a disabled region is
+ * already dimmed by the region, so it is not dimmed a second time.
+ */
+.g4-disabled-steps__badge-background {
+    fill: var(--g4-disabled-steps-badge-background);
+}
+
+.g4-disabled-steps__badge-icon path {
+    fill: var(--g4-disabled-steps-badge-foreground);
+}
+
+.g4-disabled-steps--disabled > :not(.sqd-badges) {
+    opacity: var(--g4-disabled-steps-opacity);
+}
+
+.g4-disabled-steps--disabled .g4-disabled-steps--disabled > :not(.sqd-badges) {
+    opacity: 1;
+}

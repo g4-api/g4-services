@@ -6,6 +6,35 @@ Base route: `/api/v4/g4/automation`
 
 `automation.json` in the examples is a `G4AutomationModel`. See [what an automation is](../../../g4-engine/docs/understand-a-g4-automation/01-what-an-automation-is.md) for a complete minimal sample.
 
+## Capabilities of an entry
+
+A rule, a job, a stage and a Parallel entry can carry a `capabilities` object. It follows the W3C style: generic keys
+sit directly in the object, and everything that belongs to one vendor or platform sits in its own `<vendor>:options`
+block.
+
+```json
+{
+    "$type": "Action",
+    "pluginName": "InvokeClick",
+    "capabilities": {
+        "displayName": "Sign in",
+        "sqd:options": {
+            "disabled": true
+        }
+    }
+}
+```
+
+| Key | Read by | Meaning |
+| --- | --- | --- |
+| `displayName` | Designer | The name of the step on the canvas; rules only |
+| `sqd:options` | Designer | Options of the workflow designer (`sqd` stands for Sequential Workflow Designer) |
+| `sqd:options.disabled` | Designer | `true` leaves the entry, and everything inside it, out of the runs the designer starts |
+| `<vendor>:options` | The vendor | Any other block; the designer keeps it unchanged when it opens and saves the automation |
+
+> **Important:** The engine does not read `sqd:options`. The designer removes disabled entries before it starts a run.
+> Every other caller, such as this API, a bot or G4 Studio Test Wright, runs them.
+
 ## Actions at a glance
 
 | Verb | Route | Summary |

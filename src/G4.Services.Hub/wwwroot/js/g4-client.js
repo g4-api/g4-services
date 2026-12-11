@@ -487,7 +487,8 @@ class G4Client {
 		const getRuleCapabilities = (currentStep) => {
 			// Start with the display contract required by every serialized rule.
 			const capabilities = {
-				"displayName": currentStep.name
+				"displayName": currentStep.name,
+				...Utilities.getVendorOptions(currentStep.capabilities)
 			};
 			const base64EncodedFields = currentStep.capabilities?.base64EncodedFields;
 			const isBase64EncodedFieldsObject = Utilities.assertObject(base64EncodedFields)
@@ -1177,6 +1178,9 @@ class G4Client {
 					name: step.name,
 				},
 
+				// The container's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(step.capabilities),
+
 				// The most lanes that run at once; zero runs all of them.
 				maxParallel: StateMachineSteps.convertToMaxParallel(step.parallel?.maxParallel),
 
@@ -1209,6 +1213,9 @@ class G4Client {
 					id: job.id,
 					name: job.name,
 				},
+
+				// The job's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(job.capabilities),
 
 				// Whether the job is a background lane of its Parallel container.
 				background: getBackground(job, isLane),
@@ -1250,6 +1257,9 @@ class G4Client {
 					id: stage.id,
 					name: stage.name,
 				},
+
+				// The stage's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(stage.capabilities),
 
 				// Whether the stage is a background lane of its Parallel container.
 				background: getBackground(stage, isLane),

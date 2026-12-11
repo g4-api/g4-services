@@ -526,6 +526,9 @@ const setDefinition = (definition) => {
 			step.capabilities.isBase64Encoded = rule?.capabilities?.isBase64Encoded === true;
 		}
 
+		// Keep the vendor options (such as the designer's disabled flag) as they were saved.
+		Object.assign(step.capabilities, Utilities.getVendorOptions(rule?.capabilities));
+
 		// Compose the step label: keep the plugin's current name behaviour (its manifest name, or an
 		// explicit displayName override), then append the recorder-attached element name when present
 		// so recorded actions read as "<plugin> — <element>" without losing the plugin's own naming.
@@ -693,6 +696,7 @@ const setDefinition = (definition) => {
 		parallelStep.name = entry?.reference?.name || parallelStep.name;
 		parallelStep.description = entry?.reference?.description?.trim() || parallelStep.description?.trim();
 		parallelStep.id = Utilities.newUid();
+		parallelStep.capabilities = Utilities.getVendorOptions(entry?.capabilities) ?? {};
 
 		// Keep the lanes limit as a whole number; anything else means "run every lane at once".
 		parallelStep.parallel.maxParallel = StateMachineSteps.convertToMaxParallel(entry.maxParallel);
@@ -722,6 +726,7 @@ const setDefinition = (definition) => {
 		jobStep.name = job?.reference?.name || jobStep.name;
 		jobStep.description = job?.reference?.description || jobStep.description;
 		jobStep.id = Utilities.newUid();
+		jobStep.capabilities = Utilities.getVendorOptions(job?.capabilities) ?? {};
 		jobStep.properties.driverParameters = getDriverParameters(job.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
@@ -758,6 +763,7 @@ const setDefinition = (definition) => {
 		stageStep.name = stage?.reference?.name || stageStep.name;
 		stageStep.description = stage?.reference?.description?.trim() || stageStep.description?.trim();
 		stageStep.id = Utilities.newUid();
+		stageStep.capabilities = Utilities.getVendorOptions(stage?.capabilities) ?? {};
 		stageStep.properties.driverParameters = getDriverParameters(stage.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
