@@ -432,6 +432,26 @@ const resetView = (observer) => {
 };
 
 /**
+ * Makes a definition the only entry of the designer's Undo history.
+ *
+ * The designer adds an entry for every edit but none for a definition that is set from outside. Without this
+ * entry, the first Undo after loading an automation would return to the one that was open before it.
+ *
+ * @param {Object} definition - The designer definition that is about to be shown.
+ */
+const resetUndoHistory = (definition) => {
+	const { DefinitionChangeType } = sequentialWorkflowDesigner;
+	const historyController = _designer.getHistoryController();
+
+	// Drop the entries of the previous automation.
+	historyController.stack.index = 0;
+	historyController.stack.items = [];
+
+	// Keep a copy of the new one, as the designer does for its first definition.
+	historyController.remember(definition, DefinitionChangeType.rootReplaced, null);
+};
+
+/**
  * Sets the definition for the workflow and initializes the designer state.
  *
  * This function processes a given workflow definition by constructing a sequence of
@@ -795,6 +815,10 @@ const setDefinition = (definition) => {
 	// id, so the step editor would otherwise look up the selected step of the old definition and fail with
 	// "Cannot find step by id".
 	_designer.clearSelectedStep();
+
+	// Start the Undo history at the new definition, so Undo never brings back the automation that was open
+	// before it. This comes first, because the designer redraws its Undo button when the definition changes.
+	resetUndoHistory(newDefinitionState);
 
 	// Initialize the workflow designer with the new definition state.
 	_designer.state.setDefinition(newDefinitionState);

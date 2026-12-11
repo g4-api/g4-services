@@ -20,6 +20,11 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
   the designer opens and saves an automation; `sqd:options` is the designer's own. See
   [Automation API](rest-api/automation.md).
 
+### Fixed
+
+- Undo in the designer no longer brings back the automation that was open before the current one. The first Undo after
+  loading an automation and editing it now takes back only the edit.
+
 ## 2026.12.04.95
 
 ### Added
