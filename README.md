@@ -325,7 +325,7 @@ The designer tests need only Node.js 18 or later, with no package install:
 ```bash
 dotnet build src/G4.Services.sln
 dotnet test src/G4.Services.UnitTests/G4.Services.UnitTests.csproj
-node --test src/G4.Services.Hub/test/validators.test.js
+node --test "src/G4.Services.Hub/test/*.test.js"
 ```
 
 A push to `main` runs the release workflow in `.github/workflows/release-pipline.yml`.

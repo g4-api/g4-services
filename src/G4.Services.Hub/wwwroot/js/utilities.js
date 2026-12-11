@@ -410,6 +410,39 @@
     }
 
     /**
+     * Returns the vendor options blocks of a capabilities object, as independent copies.
+     *
+     * The capabilities contract follows the W3C style: generic keys (such as `displayName`) are read and
+     * written by name, and everything that belongs to one vendor or platform sits in its own
+     * `<vendor>:options` block. The blocks are opaque here, so a step and its saved entry carry any block
+     * both ways without this code knowing its fields; `sqd:options` is the designer's own block.
+     *
+     * @remarks
+     * Compute-only.
+     *
+     * @param {Object} capabilities - The capabilities of a step, or of a rule, job, stage or Parallel entry;
+     *                                may be missing.
+     * @returns {Object|undefined} The `<vendor>:options` blocks; undefined when there are none, so the
+     *                             caller writes no empty object into the automation.
+     */
+    static getVendorOptions(capabilities) {
+        // Every vendor block ends with this suffix, after the vendor's name.
+        const vendorOptionsSuffix = ':options';
+
+        // Keep only the vendor blocks; the generic keys have their own conversion.
+        const vendorEntries = Object
+            .entries(capabilities ?? {})
+            .filter(([key]) => key.endsWith(vendorOptionsSuffix));
+
+        if (vendorEntries.length === 0) {
+            return undefined;
+        }
+
+        // Copy the blocks, so a later edit of the step never changes an automation that was already built.
+        return structuredClone(Object.fromEntries(vendorEntries));
+    }
+
+    /**
      * Invokes an event of a specified type on all elements matching a selector.
      *
      * @param {Object}  options            - Options for the event invocation.

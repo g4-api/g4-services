@@ -1,0 +1,64 @@
+/*
+ * G4 context menu visual language. The pointer and the keyboard highlight an item the same way.
+ */
+.g4-context-menu.sqd-context-menu {
+    background: var(--g4-context-menu-background);
+    border: var(--g4-context-menu-border);
+    border-radius: var(--g4-context-menu-border-radius);
+    box-shadow: var(--g4-context-menu-shadow);
+    color: var(--g4-context-menu-foreground);
+    font-family: var(--g4-context-menu-font-family);
+    outline: none;
+    user-select: none;
+}
+
+.g4-context-menu .g4-context-menu__header {
+    color: var(--g4-context-menu-header-color);
+    font-family: var(--g4-context-menu-font-family);
+    font-weight: 700;
+}
+
+.g4-context-menu .g4-context-menu__item {
+    border: 1px solid transparent;
+    border-radius: var(--g4-context-menu-border-radius);
+    color: var(--g4-context-menu-foreground);
+    font-family: var(--g4-context-menu-font-family);
+    font-weight: 400;
+    outline: none;
+}
+
+.g4-context-menu .g4-context-menu__item--danger {
+    color: var(--g4-context-menu-danger-color);
+}
+
+.g4-context-menu .g4-context-menu__item--off {
+    cursor: default;
+    opacity: var(--g4-context-menu-off-opacity);
+}
+
+.g4-context-menu .g4-context-menu__item:not(.g4-context-menu__item--off):is(:focus, :hover) {
+    background: var(--g4-context-menu-hover-background);
+    border: var(--g4-context-menu-hover-border);
+    color: var(--g4-context-menu-hover-color);
+}
+
+.g4-context-menu .g4-context-menu__section + .g4-context-menu__section {
+    border-top: var(--g4-context-menu-line);
+}
+
+.g4-context-menu .g4-context-menu__icon {
+    fill: none;
+    stroke: currentcolor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.g4-context-menu .g4-context-menu__hint {
+    font-weight: 400;
+    opacity: var(--g4-context-menu-hint-opacity);
+}
+
+.g4-context-menu .g4-context-menu__header .g4-context-menu__hint {
+    color: var(--g4-context-menu-foreground);
+}

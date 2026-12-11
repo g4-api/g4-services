@@ -432,6 +432,26 @@ const resetView = (observer) => {
 };
 
 /**
+ * Makes a definition the only entry of the designer's Undo history.
+ *
+ * The designer adds an entry for every edit but none for a definition that is set from outside. Without this
+ * entry, the first Undo after loading an automation would return to the one that was open before it.
+ *
+ * @param {Object} definition - The designer definition that is about to be shown.
+ */
+const resetUndoHistory = (definition) => {
+	const { DefinitionChangeType } = sequentialWorkflowDesigner;
+	const historyController = _designer.getHistoryController();
+
+	// Drop the entries of the previous automation.
+	historyController.stack.index = 0;
+	historyController.stack.items = [];
+
+	// Keep a copy of the new one, as the designer does for its first definition.
+	historyController.remember(definition, DefinitionChangeType.rootReplaced, null);
+};
+
+/**
  * Sets the definition for the workflow and initializes the designer state.
  *
  * This function processes a given workflow definition by constructing a sequence of
@@ -525,6 +545,9 @@ const setDefinition = (definition) => {
 			// Preserve the former all-fields contract until the editor migrates it from bridge metadata.
 			step.capabilities.isBase64Encoded = rule?.capabilities?.isBase64Encoded === true;
 		}
+
+		// Keep the vendor options (such as the designer's disabled flag) as they were saved.
+		Object.assign(step.capabilities, Utilities.getVendorOptions(rule?.capabilities));
 
 		// Compose the step label: keep the plugin's current name behaviour (its manifest name, or an
 		// explicit displayName override), then append the recorder-attached element name when present
@@ -693,6 +716,7 @@ const setDefinition = (definition) => {
 		parallelStep.name = entry?.reference?.name || parallelStep.name;
 		parallelStep.description = entry?.reference?.description?.trim() || parallelStep.description?.trim();
 		parallelStep.id = Utilities.newUid();
+		parallelStep.capabilities = Utilities.getVendorOptions(entry?.capabilities) ?? {};
 
 		// Keep the lanes limit as a whole number; anything else means "run every lane at once".
 		parallelStep.parallel.maxParallel = StateMachineSteps.convertToMaxParallel(entry.maxParallel);
@@ -722,6 +746,7 @@ const setDefinition = (definition) => {
 		jobStep.name = job?.reference?.name || jobStep.name;
 		jobStep.description = job?.reference?.description || jobStep.description;
 		jobStep.id = Utilities.newUid();
+		jobStep.capabilities = Utilities.getVendorOptions(job?.capabilities) ?? {};
 		jobStep.properties.driverParameters = getDriverParameters(job.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
@@ -758,6 +783,7 @@ const setDefinition = (definition) => {
 		stageStep.name = stage?.reference?.name || stageStep.name;
 		stageStep.description = stage?.reference?.description?.trim() || stageStep.description?.trim();
 		stageStep.id = Utilities.newUid();
+		stageStep.capabilities = Utilities.getVendorOptions(stage?.capabilities) ?? {};
 		stageStep.properties.driverParameters = getDriverParameters(stage.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
@@ -789,6 +815,10 @@ const setDefinition = (definition) => {
 	// id, so the step editor would otherwise look up the selected step of the old definition and fail with
 	// "Cannot find step by id".
 	_designer.clearSelectedStep();
+
+	// Start the Undo history at the new definition, so Undo never brings back the automation that was open
+	// before it. This comes first, because the designer redraws its Undo button when the definition changes.
+	resetUndoHistory(newDefinitionState);
 
 	// Initialize the workflow designer with the new definition state.
 	_designer.state.setDefinition(newDefinitionState);
