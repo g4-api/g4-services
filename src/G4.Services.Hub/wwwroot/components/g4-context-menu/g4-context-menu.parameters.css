@@ -1,0 +1,21 @@
+/*
+ * G4 context menu parameters, mapped to the canvas theme (every theme file,
+ * designer-blueprint-parameters*.css, defines them). The lines between the parts and the quiet texts are
+ * mixed from the menu's own text color, so they fit every theme, the light ones too.
+ */
+:root {
+    --g4-context-menu-background: var(--context-menu-background);
+    --g4-context-menu-border: var(--context-menu-border);
+    --g4-context-menu-border-radius: var(--border-radius);
+    --g4-context-menu-danger-color: var(--red);
+    --g4-context-menu-font-family: 'Inter', sans-serif;
+    --g4-context-menu-foreground: var(--context-menu-item-color);
+    --g4-context-menu-header-color: var(--context-menu-group-color);
+    --g4-context-menu-hint-opacity: 0.7;
+    --g4-context-menu-hover-background: var(--context-menu-item-hover-background);
+    --g4-context-menu-hover-border: var(--context-menu-item-hover-border);
+    --g4-context-menu-hover-color: var(--context-menu-item-hover-color);
+    --g4-context-menu-line: 1px solid color-mix(in srgb, var(--context-menu-item-color) 20%, transparent);
+    --g4-context-menu-off-opacity: 0.55;
+    --g4-context-menu-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}

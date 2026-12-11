@@ -1,0 +1,69 @@
+/*
+ * G4 context menu layout: the header, the bar of four equal buttons, and the list. Each selector names two
+ * classes, because the designer's own menu rules (css/designer.css and
+ * css/designer-blueprint-appearance.css) must lose to it.
+ */
+.g4-context-menu.sqd-context-menu {
+    box-sizing: border-box;
+    font-size: 13px;
+    line-height: 1.2;
+    max-height: calc(100vh - 16px);
+    overflow: hidden auto;
+    padding: 6px;
+    width: 290px;
+}
+
+.g4-context-menu .g4-context-menu__header,
+.g4-context-menu .g4-context-menu__item {
+    align-items: center;
+    box-sizing: border-box;
+    display: flex;
+    font-size: 13px;
+    gap: 10px;
+    height: 32px;
+    line-height: 1.2;
+    padding: 0 10px;
+    width: auto;
+}
+
+.g4-context-menu .g4-context-menu__section + .g4-context-menu__section {
+    margin-top: 6px;
+    padding-top: 6px;
+}
+
+.g4-context-menu .g4-context-menu__section--tools {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.g4-context-menu .g4-context-menu__section--tools .g4-context-menu__item {
+    flex-direction: column;
+    font-size: 11px;
+    gap: 6px;
+    height: 52px;
+    justify-content: center;
+    padding: 0;
+}
+
+.g4-context-menu .g4-context-menu__icon {
+    flex: none;
+    height: 16px;
+    width: 16px;
+}
+
+.g4-context-menu .g4-context-menu__label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.g4-context-menu .g4-context-menu__section--tools .g4-context-menu__label {
+    flex: none;
+}
+
+.g4-context-menu .g4-context-menu__hint {
+    flex: none;
+    font-size: 11px;
+}

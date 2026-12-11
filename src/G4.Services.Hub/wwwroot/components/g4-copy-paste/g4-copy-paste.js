@@ -3,17 +3,21 @@
  *
  * Lets the user copy a step of the canvas with everything inside it, and paste it in the same automation,
  * in another tab, or between the Hub page and VS Code: from the right-click menu, or with Ctrl/Cmd+C and
- * Ctrl/Cmd+V on the selected step.
+ * Ctrl/Cmd+V on the selected step. Duplicate, or Ctrl/Cmd+D, does both at once and leaves the clipboard alone.
  *
  * Contract:
  * - The clipboard is the system's. A copy is JSON text: { "g4ClipboardType": "sqd-steps", "steps": [...] },
  *   with the designer's steps as they are. Any other clipboard text is ignored.
  * - A pasted step is an exact copy, flags and all; only the ids are new. It becomes the selected step, and
  *   one Undo removes it.
- * - Paste puts the copy after the step, or into an empty region ("Paste inside"). On an empty canvas,
- *   Paste adds the first step. The clipboard can be read only after the click, so the menu always offers
- *   Paste, and a copy that does not belong in that place is refused with a notice; the places are those of
- *   the page's own placement rules (js/validators.js).
+ * - "Paste inside" makes the copy the first step of a region and pushes the others down; a switch has one
+ *   such item per branch. "Paste after" puts it after the step. On an empty canvas, Paste adds the first
+ *   step. The clipboard can be read only after the click, so the menu always offers every place, and a copy
+ *   that does not belong in that place is refused with a notice; the places are those of the page's own
+ *   placement rules (js/validators.js).
+ * - Ctrl/Cmd+V on a region tries its inside first, then the place after it. Right after copying that same
+ *   region the copy goes after it, so a region never lands inside itself by accident.
+ * - Duplicate in the menu is the designer's own item, which the plugin turns on (the isDuplicable setting).
  * - The shortcuts use the page's copy and paste events, which need no clipboard permission, and leave
  *   text fields and selected text to the browser.
  * - Uses only what the designer bundle exports and the designer's configuration: the contextMenu designer
@@ -40,8 +44,8 @@
 
     // Places of the items in the right-click menu: after Select (20), before Disable (28) and Delete (30).
     const COPY_ITEM_ORDER = 22;
-    const PASTE_ITEM_ORDER = 24;
-    const PASTE_INSIDE_ITEM_ORDER = 25;
+    const PASTE_INSIDE_ITEM_ORDER = 24;
+    const PASTE_ITEM_ORDER = 25;
 
     // How long a notice stays, long enough to read one sentence.
     const NOTICE_DURATION_MILLISECONDS = 5000;
@@ -109,6 +113,7 @@
             document.addEventListener('beforecopy', onBeforeShortcut);
             document.addEventListener('beforepaste', onBeforeShortcut);
             document.addEventListener('copy', (event) => this.#onCopy(event));
+            document.addEventListener('keydown', (event) => this.#onKeyDown(event));
             document.addEventListener('paste', (event) => this.#onPaste(event));
         }
 
@@ -142,12 +147,12 @@
                 return [copyItem];
             }
 
-            // Offer the place after the step, and the inside of every part of the step that is still empty.
-            const placeAfter = { index: parentSequence.indexOf(step) + 1, sequence: parentSequence };
-            const insideItems = getEmptyPlaces(step)
+            // Offer the top of every part of the step, then the place after the step.
+            const placeAfter = getPlaceAfter(step, parentSequence);
+            const insideItems = getInsidePlaces(step)
                 .map((place) => this.#newPasteItem(place.label, PASTE_INSIDE_ITEM_ORDER, place));
 
-            return [copyItem, this.#newPasteItem('Paste', PASTE_ITEM_ORDER, placeAfter), ...insideItems];
+            return [copyItem, ...insideItems, this.#newPasteItem('Paste after', PASTE_ITEM_ORDER, placeAfter)];
         }
 
         /**
@@ -189,6 +194,29 @@
         }
 
         /**
+         * Adds steps to the automation as one change, and shows the first one.
+         *
+         * @param {Array<Object>} newSteps - The steps to add, with ids of their own.
+         * @param {{ index: number, sequence: Array<Object> }} place - Where to add them.
+         */
+        #insertSteps(newSteps, place) {
+            const designer = this.#designer;
+            const [firstStep] = newSteps;
+
+            // Add the steps, then report them as one change, so one Undo removes them.
+            place.sequence.splice(place.index, 0, ...newSteps);
+            this.#customActionApi.trigger({ type: INSERT_ACTION_TYPE }, firstStep, place.sequence);
+
+            // Draw the step now rather than with the designer's late redraw, so it can be selected and shown.
+            designer.updateRootComponent();
+            designer.selectStepById(firstStep.id);
+
+            if (!testStepInView(firstStep.id)) {
+                designer.moveViewportToStep(firstStep.id);
+            }
+        }
+
+        /**
          * Creates one Paste item of the right-click menu.
          *
          * @param {string} label - The item's text.
@@ -218,11 +246,36 @@
         }
 
         /**
-         * Pastes next to the selected step when the user presses Ctrl/Cmd+V on the canvas.
+         * Duplicates the selected step when the user presses Ctrl/Cmd+D on the canvas.
+         *
+         * @param {KeyboardEvent} event - The page's key press.
+         */
+        #onKeyDown(event) {
+            const isShortcut = testDuplicateKey(event) && this.#testCanvasShortcut(event);
+            const selection = isShortcut && !this.#designer.isReadonly() ? this.#getSelection() : null;
+
+            if (selection === null) {
+                return;
+            }
+
+            // Keep the browser from adding a bookmark instead.
+            event.preventDefault();
+
+            // A key that is held down makes one copy, not one per repeat.
+            if (!event.repeat) {
+                const { parentSequence, step } = selection;
+
+                this.#insertSteps([newStepCopy(step)], getPlaceAfter(step, parentSequence));
+            }
+        }
+
+        /**
+         * Pastes at the selected step when the user presses Ctrl/Cmd+V on the canvas.
          *
          * @remarks
-         * A selected empty region takes the copy inside, when the copy belongs there; otherwise, and for any
-         * other step, the copy goes after it. Without a selection the copy goes to the end of the automation.
+         * A selected region takes the copy inside, as its first step, when the copy belongs there; otherwise,
+         * and for any other step, the copy goes after it. Without a selection the copy goes to the end of the
+         * automation.
          *
          * @param {ClipboardEvent} event - The page's paste event.
          */
@@ -240,20 +293,23 @@
 
             event.preventDefault();
 
-            // List the places to try, in order: inside a selected empty region, then after the selected step.
+            // Without a selected step, the end of the automation is the only place.
             const selection = this.#getSelection();
-            const rootSequence = this.#designer.getDefinition().sequence;
-            const places = selection === null
-                ? [{ index: rootSequence.length, sequence: rootSequence }]
-                : [
-                    ...getEmptyPlaces(selection.step),
-                    {
-                        index: selection.parentSequence.indexOf(selection.step) + 1,
-                        sequence: selection.parentSequence
-                    }
-                ];
 
-            this.#pasteSteps(steps, places);
+            if (selection === null) {
+                const { sequence } = this.#designer.getDefinition();
+
+                this.#pasteSteps(steps, [{ index: sequence.length, sequence }]);
+
+                return;
+            }
+
+            // Try the inside of a region first, unless the copy is of that region itself.
+            const { parentSequence, step } = selection;
+            const isOwnCopy = steps.some((copiedStep) => copiedStep.id === step.id);
+            const insidePlaces = isOwnCopy ? [] : getInsidePlaces(step);
+
+            this.#pasteSteps(steps, [...insidePlaces, getPlaceAfter(step, parentSequence)]);
         }
 
         /**
@@ -293,9 +349,9 @@
          * @param {Array<{ index: number, sequence: Array<Object> }>} places - The places to try, in order.
          */
         #pasteSteps(steps, places) {
-            const designer = this.#designer;
+            const definition = this.#designer.getDefinition();
             const newSteps = steps.map((step) => newStepCopy(step));
-            const place = places.find((candidate) => testPlace(designer.getDefinition(), candidate, newSteps));
+            const place = places.find((candidate) => testPlace(definition, candidate, newSteps));
 
             if (!place) {
                 showNotice(PLACE_REFUSED_NOTICE);
@@ -303,25 +359,13 @@
                 return;
             }
 
-            // Add the copies, then report them as one change, so one Undo removes them.
-            const [firstStep] = newSteps;
-
-            place.sequence.splice(place.index, 0, ...newSteps);
-            this.#customActionApi.trigger({ type: INSERT_ACTION_TYPE }, firstStep, place.sequence);
-
-            // Draw the copy now rather than with the designer's late redraw, so it can be selected and shown.
-            designer.updateRootComponent();
-            designer.selectStepById(firstStep.id);
-
-            if (!testStepInView(firstStep.id)) {
-                designer.moveViewportToStep(firstStep.id);
-            }
+            this.#insertSteps(newSteps, place);
         }
 
         /**
-         * Tests whether a copy or paste shortcut is meant for the canvas.
+         * Tests whether a shortcut is meant for the canvas.
          *
-         * @param {ClipboardEvent} event - The page's copy or paste event.
+         * @param {ClipboardEvent | KeyboardEvent} event - The page's copy or paste event, or key press.
          * @returns {boolean} False while a text field has the focus, text is selected, or a dialog is open.
          */
         #testCanvasShortcut(event) {
@@ -401,22 +445,37 @@
     }
 
     /**
-     * Returns the empty parts of a region that can take a paste.
+     * Returns the places inside a region: the top of each of its parts.
      *
      * @remarks
      * Compute-only. A switch has one part per branch, so each is named in its own menu item.
      *
      * @param {Object} step - A designer step.
-     * @returns {Array<{ index: number, label: string, sequence: Array<Object> }>} The empty parts.
+     * @returns {Array<{ index: number, label: string, sequence: Array<Object> }>} The places; empty for a
+     *     step that holds no steps.
      */
-    function getEmptyPlaces(step) {
-        const places = Array.isArray(step.sequence)
-            ? [{ index: 0, label: 'Paste inside', sequence: step.sequence }]
-            : Object
-                .entries(step.branches ?? {})
-                .map(([name, sequence]) => ({ index: 0, label: `Paste in ${name}`, sequence }));
+    function getInsidePlaces(step) {
+        if (Array.isArray(step.sequence)) {
+            return [{ index: 0, label: 'Paste inside', sequence: step.sequence }];
+        }
 
-        return places.filter((place) => place.sequence.length === 0);
+        return Object
+            .entries(step.branches ?? {})
+            .map(([name, sequence]) => ({ index: 0, label: `Paste in ${name}`, sequence }));
+    }
+
+    /**
+     * Returns the place right after a step.
+     *
+     * @remarks
+     * Compute-only.
+     *
+     * @param {Object} step - A designer step.
+     * @param {Array<Object>} parentSequence - The sequence that holds the step.
+     * @returns {{ index: number, sequence: Array<Object> }} The place.
+     */
+    function getPlaceAfter(step, parentSequence) {
+        return { index: parentSequence.indexOf(step) + 1, sequence: parentSequence };
     }
 
     /**
@@ -519,6 +578,23 @@
     }
 
     /**
+     * Tests whether a key press is Ctrl+D, or Cmd+D on a Mac.
+     *
+     * @remarks
+     * Compute-only. A keyboard layout without Latin letters reports its own letter, so the key's position
+     * decides there.
+     *
+     * @param {KeyboardEvent} event - The key press.
+     * @returns {boolean} True for the shortcut, without Shift or Alt.
+     */
+    function testDuplicateKey(event) {
+        const isModified = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+        const isLatinKey = /^[a-z]$/i.test(event.key);
+
+        return isModified && (isLatinKey ? event.key.toLowerCase() === 'd' : event.code === 'KeyD');
+    }
+
+    /**
      * Tests whether steps belong at a place, by the page's own placement rules.
      *
      * @remarks
@@ -582,6 +658,9 @@
             // Add the menu items and the action, next to what the configuration already has.
             configuration.extensions = [...extensions, { contextMenu: newContextMenuExtension(session, previousMenu) }];
             configuration.customActionHandler = newCustomActionHandler(configuration.customActionHandler);
+
+            // Turn on the designer's own Duplicate item, unless the page decides about it itself.
+            configuration.steps = { isDuplicable: () => true, ...configuration.steps };
 
             return session;
         }

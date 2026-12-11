@@ -1,6 +1,6 @@
 /**
- * Dependency-free `node --test` suite for the disabled steps and the copy and paste designer plugins, and for the
- * `<vendor>:options` capabilities contract they rely on.
+ * Dependency-free `node --test` suite for the disabled steps, the copy and paste, and the context menu designer
+ * plugins, and for the `<vendor>:options` capabilities contract they rely on.
  *
  * The Hub serves these files as plain browser scripts. Instead of changing their module format, this suite runs them
  * in one `node:vm` context in the order the canvas page loads them, with small stand-ins for the page, the designer
@@ -28,6 +28,7 @@ const SCRIPT_PATHS = [
     'components/g4-designer-plugins/g4-designer-plugins.js',
     'components/g4-disabled-steps/g4-disabled-steps.js',
     'components/g4-copy-paste/g4-copy-paste.js',
+    'components/g4-context-menu/g4-context-menu.js',
     'js/state-machine.js'
 ];
 
@@ -36,6 +37,55 @@ const DISABLED_CAPABILITIES = { 'sqd:options': { disabled: true } };
 
 // The notice shown when a step does not belong where it was pasted.
 const REFUSED_PLACE_PATTERN = /cannot be pasted here/;
+
+/**
+ * Stands in for one page element: the members the context menu plugin reads and writes, and no more.
+ */
+class FakeElement {
+    /**
+     * Creates the element.
+     *
+     * @param {string} className - The element's classes, separated by spaces.
+     * @param {string} text - The element's text.
+     */
+    constructor(className = '', text = '') {
+        const classNames = new Set(className.split(' ').filter(Boolean));
+
+        this.children = [];
+        this.classList = {
+            add: (name) => classNames.add(name),
+            contains: (name) => classNames.has(name),
+            toggle: (name, isSet) => (isSet ? classNames.add(name) : classNames.delete(name))
+        };
+        this.dataset = {};
+        this.listeners = {};
+        this.style = {};
+        this.textContent = text;
+    }
+
+    /** Keeps the listener, so a test can raise the event. */
+    addEventListener(type, listener) {
+        this.listeners[type] = listener;
+    }
+
+    /** Adds the elements at the end. */
+    append(...elements) {
+        this.children.push(...elements);
+    }
+
+    /** Does nothing: the stand-in page has no focus. */
+    focus() {}
+
+    /** Reports a menu that reaches over the right and the bottom edge of the stand-in window. */
+    getBoundingClientRect() {
+        return { height: 100, left: 750, top: 550, width: 200 };
+    }
+
+    /** Replaces the element's content. */
+    replaceChildren(...elements) {
+        this.children = elements;
+    }
+}
 
 // The suite and test callbacks stay inline, because `node:test` reads each test's name and body as one unit.
 describe('Utilities.getVendorOptions', () => {
@@ -190,7 +240,7 @@ describe('Copy and paste plugin', () => {
 
         job.sequence[0].capabilities = structuredClone(DISABLED_CAPABILITIES);
         await clickMenuItem(job, 'Copy');
-        await clickMenuItem(job, 'Paste');
+        await clickMenuItem(job, 'Paste after');
 
         const [, copy] = stage.sequence;
 
@@ -202,15 +252,101 @@ describe('Copy and paste plugin', () => {
         assert.deepEqual(state.insertedStepIds, [copy.id]);
     });
 
-    it('pastes inside an empty region, and offers that only while it is empty', async () => {
+    it('pastes inside a region as its first step, and pushes the others down', async () => {
         const { clickMenuItem, definition, getMenuLabels } = startPage();
-        const [action, loop] = definition.sequence[0].sequence[0].sequence;
+        const [job] = definition.sequence[0].sequence;
+        const [action] = job.sequence;
 
         await clickMenuItem(action, 'Copy');
-        await clickMenuItem(loop, 'Paste inside');
+        await clickMenuItem(job, 'Paste inside');
 
-        assert.equal(loop.sequence.length, 1);
-        assert.equal(getMenuLabels(loop).includes('Paste inside'), false);
+        assert.deepEqual(convertToPlain(job.sequence.map((step) => step.name)), ['Click', 'Click', 'Loop']);
+        assert.notEqual(job.sequence[0].id, action.id);
+        assert.equal(job.sequence[1].id, action.id);
+        assert.equal(getMenuLabels(action).includes('Paste inside'), false);
+    });
+
+    it('offers one place per branch of a switch', async () => {
+        const { clickMenuItem, definition, getMenuLabels } = startPage();
+        const { sequence } = definition.sequence[0].sequence[0];
+        const condition = newStep('Condition', {
+            branches: { False: [], True: [newStep('First', { componentType: 'task', pluginName: 'InvokeClick' })] },
+            componentType: 'switch',
+            pluginName: 'SetCondition'
+        });
+
+        sequence.push(condition);
+        assert.deepEqual(
+            convertToPlain(getMenuLabels(condition).filter((label) => label.startsWith('Paste'))),
+            ['Paste in False', 'Paste in True', 'Paste after']);
+
+        await clickMenuItem(sequence[0], 'Copy');
+        await clickMenuItem(condition, 'Paste in True');
+        assert.deepEqual(convertToPlain(condition.branches.True.map((step) => step.name)), ['Click', 'First']);
+    });
+
+    it('takes Ctrl+V inside the selected region, or after it when the copy does not belong inside', () => {
+        const { definition, pressPaste, state } = startPage();
+        const [stage] = definition.sequence;
+        const [job] = stage.sequence;
+        const otherJob = { ...structuredClone(job), id: 'other-job-id' };
+
+        state.selectedStepId = job.id;
+        pressPaste([job.sequence[0]]);
+        assert.deepEqual(convertToPlain(job.sequence.map((step) => step.name)), ['Click', 'Click', 'Loop']);
+
+        state.selectedStepId = job.id;
+        pressPaste([otherJob]);
+        assert.equal(job.sequence.length, 3);
+        assert.equal(stage.sequence.length, 2);
+    });
+
+    it('takes Ctrl+V after the region the copy was made of, never inside it', () => {
+        const { definition, pressPaste, state } = startPage();
+        const { sequence } = definition.sequence[0].sequence[0];
+        const [, loop] = sequence;
+
+        state.selectedStepId = loop.id;
+        pressPaste([loop]);
+
+        assert.equal(loop.sequence.length, 0);
+        assert.deepEqual(convertToPlain(sequence.map((step) => step.name)), ['Click', 'Loop', 'Loop']);
+    });
+
+    it('duplicates the selected step with Ctrl+D, also on a keyboard without Latin letters', () => {
+        const { definition, pressKey, state } = startPage();
+        const { sequence } = definition.sequence[0].sequence[0];
+
+        state.clipboardText = 'mine';
+        state.selectedStepId = sequence[0].id;
+        pressKey({ code: 'KeyD', ctrlKey: true, key: 'd' });
+        pressKey({ code: 'KeyD', ctrlKey: true, key: '\u05d2' });
+
+        assert.deepEqual(convertToPlain(sequence.map((step) => step.name)), ['Click', 'Click', 'Click', 'Loop']);
+        assert.equal(new Set(sequence.map((step) => step.id)).size, sequence.length);
+        assert.equal(state.clipboardText, 'mine');
+    });
+
+    it('leaves every other key alone, and duplicates nothing while the key repeats or a run is on', () => {
+        const { definition, pressKey, state } = startPage();
+        const { sequence } = definition.sequence[0].sequence[0];
+
+        state.selectedStepId = sequence[0].id;
+        pressKey({ code: 'KeyD', key: 'd' });
+        pressKey({ code: 'KeyD', ctrlKey: true, key: 'e' });
+        pressKey({ code: 'KeyD', ctrlKey: true, key: 'D', shiftKey: true });
+        pressKey({ code: 'KeyD', ctrlKey: true, key: 'd', repeat: true });
+        state.isReadonly = true;
+        pressKey({ code: 'KeyD', ctrlKey: true, key: 'd' });
+
+        assert.equal(sequence.length, 2);
+    });
+
+    it("turns on the designer's own Duplicate, unless the page decides about it", () => {
+        const decide = () => false;
+
+        assert.equal(startPage().configuration.steps.isDuplicable(), true);
+        assert.equal(startPage({ steps: { isDuplicable: decide } }).configuration.steps.isDuplicable, decide);
     });
 
     it('refuses a place the placement rules do not allow, and leaves the automation as it was', async () => {
@@ -219,7 +355,7 @@ describe('Copy and paste plugin', () => {
         const [action] = stage.sequence[0].sequence;
 
         await clickMenuItem(action, 'Copy');
-        await clickMenuItem(stage, 'Paste');
+        await clickMenuItem(stage, 'Paste after');
 
         assert.equal(definition.sequence.length, 1);
         assert.deepEqual(state.insertedStepIds, []);
@@ -241,11 +377,69 @@ describe('Copy and paste plugin', () => {
 
         for (const text of texts) {
             state.clipboardText = text;
-            await clickMenuItem(sequence[0], 'Paste');
+            await clickMenuItem(sequence[0], 'Paste after');
         }
 
         assert.equal(sequence.length, 2);
         assert.equal(state.noticeText, undefined);
+    });
+});
+
+describe('Context menu plugin', () => {
+    it('arranges the items as a header, a bar, the paste places, and the rest', () => {
+        const { definition, openMenu } = startPage();
+        const [job] = definition.sequence[0].sequence;
+        const labels = ['Select', 'Copy', 'Paste inside', 'Paste after', 'Disable', 'Delete', 'Duplicate', 'Reset view'];
+        const { header, sections } = openMenu(job, labels);
+
+        assert.deepEqual(header, ['Job', 'Job']);
+        assert.deepEqual(sections, [
+            ['Copy', 'Duplicate', 'Disable', 'Delete'],
+            ['Paste inside', 'Paste after'],
+            ['Select', 'Reset view']
+        ]);
+    });
+
+    it('keeps an item it does not know, and leaves out the parts without items', () => {
+        const { definition, openMenu } = startPage();
+        const { sections } = openMenu(definition.sequence[0], ['Copy', 'Open the report']);
+
+        assert.deepEqual(sections, [['Copy'], ['Open the report']]);
+    });
+
+    it('arranges the menu of the empty canvas, which has no header', () => {
+        const { openMenu } = startPage();
+        const { header, sections } = openMenu(null, ['Paste', 'Reset view']);
+
+        assert.equal(header, null);
+        assert.deepEqual(sections, [['Paste'], ['Reset view']]);
+    });
+
+    it('moves the menu back into the window', () => {
+        const { definition, openMenu } = startPage();
+        const { menu } = openMenu(definition.sequence[0], ['Copy']);
+
+        assert.deepEqual({ ...menu.style }, { left: '592px', top: '492px' });
+    });
+
+    it('runs nothing when the right button is released over an item', () => {
+        const { definition, openMenu } = startPage();
+        const { menu } = openMenu(definition.sequence[0], ['Copy']);
+        const getIsStopped = (button) => {
+            let isStopped = false;
+
+            menu.listeners.mouseup({
+                button,
+                stopPropagation: () => {
+                    isStopped = true;
+                }
+            });
+
+            return isStopped;
+        };
+
+        assert.equal(getIsStopped(2), true);
+        assert.equal(getIsStopped(0), false);
     });
 });
 
@@ -310,10 +504,11 @@ function newStep(name, members) {
  * @remarks
  * Every call starts a new page, so no test sees another test's designer, connection, or clipboard.
  *
- * @returns {Object} The designer's definition, the menu access, the Hub connection with the calls it
- *     received, the vendor options helper, and the observed state.
+ * @param {Object} configuration - The designer configuration of the page, which the plugins extend.
+ * @returns {Object} The designer's definition and configuration, the menu and keyboard access, the Hub
+ *     connection with the calls it received, the vendor options helper, and the observed state.
  */
-function startPage() {
+function startPage(configuration = {}) {
     const invokedCalls = [];
     const state = { clipboardText: '', insertedStepIds: [], isReadonly: false };
     let nextId = 0;
@@ -341,21 +536,44 @@ function startPage() {
 
     // Stand in for the page elements: every step is in view, and a notice keeps its text.
     const bounds = { bottom: 1, left: 0, right: 1, top: 0 };
+    const pageListeners = {};
     const pageDocument = {
-        addEventListener: () => undefined,
+        addEventListener: (type, listener) => {
+            pageListeners[type] = listener;
+        },
         body: {
             append: (element) => {
                 state.noticeText = element.textContent;
             }
         },
-        createElement: () => ({ dataset: {}, remove: () => undefined }),
-        querySelector: (selector) => (selector.startsWith('.g4-') ? null : { getBoundingClientRect: () => bounds })
+        createElement: () => Object.assign(new FakeElement(), { remove: () => undefined }),
+        getSelection: () => null,
+        querySelector: (selector) => {
+            return /^\.?g4-/.test(selector) ? null : { getBoundingClientRect: () => bounds };
+        }
     };
+
+    // Keep the plugin's page watcher, so a test can add a menu to the page.
+    let onPageChange = null;
+    class FakeMutationObserver {
+        constructor(callback) {
+            onPageChange = callback;
+        }
+
+        observe() {}
+    }
 
     // Stand in for the designer bundle; its create keeps the configuration the plugins extended.
     const designer = {
         getDefinition: () => definition,
+        getSelectedStepId: () => state.selectedStepId ?? null,
         getStepParents: (step) => getStepPath(step.id),
+        getWalker: () => ({
+            getParentSequence: (_, stepId) => ({
+                parentSequence: getParentSequence(stepId),
+                step: getStepPath(stepId).at(-1)
+            })
+        }),
         isReadonly: () => state.isReadonly,
         selectStepById: (stepId) => {
             state.selectedStepId = stepId;
@@ -371,16 +589,22 @@ function startPage() {
         _connection: connection,
         console,
         document: pageDocument,
+        Element: FakeElement,
+        innerHeight: 600,
+        innerWidth: 800,
+        MutationObserver: FakeMutationObserver,
         navigator: {
             clipboard: {
                 readText: async () => state.clipboardText,
                 writeText: async (text) => {
                     state.clipboardText = text;
                 }
-            }
+            },
+            platform: 'Win32'
         },
         sequentialWorkflowDesigner: {
             Designer: { create: () => designer },
+            Dom: { svg: () => new FakeElement() },
             Uid: {
                 next: () => {
                     nextId += 1;
@@ -403,8 +627,6 @@ function startPage() {
     const pageUtilities = vm.runInContext('Utilities', context);
 
     // Create the designer the way the page does, then connect the menu to the action handler.
-    const configuration = {};
-
     context.sequentialWorkflowDesigner.Designer.create({}, definition, configuration);
 
     const handlerContext = {
@@ -420,13 +642,45 @@ function startPage() {
     const itemsProvider = contextMenu.createItemsProvider(customActionApi);
     const getMenuItems = (step) => itemsProvider.getItems(step, getParentSequence(step.id), definition);
 
+    // Raise a page event on the canvas, where no text field has the focus.
+    const raisePageEvent = (type, members) => {
+        pageListeners[type]({ composedPath: () => [pageDocument.body], preventDefault: () => undefined, ...members });
+    };
+
+    // Open a menu with the given items, as the designer adds it to the page, and read what became of it.
+    const openMenu = (step, labels) => {
+        const menu = new FakeElement('sqd-context-menu');
+        const header = step === null ? null : new FakeElement('sqd-context-menu-group', step.name);
+        const elements = labels.map((label) => new FakeElement('sqd-context-menu-item', label));
+        const getItemLabel = (item) => item.children[1].textContent;
+
+        menu.append(...[header, ...elements].filter(Boolean));
+        itemsProvider.getItems(step, definition.sequence, definition);
+        onPageChange([{ addedNodes: [menu] }]);
+
+        // The plugin adds its sections after the designer's own elements, which a real page moves into them.
+        const sections = menu.children
+            .slice(labels.length + (header ? 1 : 0))
+            .map((section) => section.children.map(getItemLabel));
+
+        return { header: header?.children.slice(1).map((text) => text.textContent) ?? null, menu, sections };
+    };
+
     return {
         clickMenuItem: (step, label) => getMenuItems(step).find((item) => item.label === label).callback(),
+        configuration,
         connection,
         definition,
         getMenuLabels: (step) => getMenuItems(step).map((item) => item.label),
         getVendorOptions: (capabilities) => pageUtilities.getVendorOptions(capabilities),
         invokedCalls,
+        openMenu,
+        pressKey: (members) => raisePageEvent('keydown', members),
+        pressPaste: (steps) => {
+            const text = JSON.stringify({ g4ClipboardType: 'sqd-steps', steps });
+
+            raisePageEvent('paste', { clipboardData: { getData: () => text } });
+        },
         state
     };
 }

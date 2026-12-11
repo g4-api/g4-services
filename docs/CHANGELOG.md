@@ -10,7 +10,12 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
   and choose **Disable**. A disabled step is dimmed, carries a badge, stays in the saved automation, and is left out of
   the runs the designer starts. A disabled region switches off everything inside it. A run with nothing left is refused.
 - The designer can copy and paste a step with everything inside it, from the right-click menu or with `Ctrl+C` and
-  `Ctrl+V`. The copy is kept on the system clipboard, so it can be pasted in another tab or in VS Code.
+  `Ctrl+V`. **Paste inside** makes the copy the first step of a Job, a loop or any other region and pushes the others
+  down; **Paste after** puts it after the step. The copy is kept on the system clipboard, so it can be pasted in another
+  tab or in VS Code.
+- The designer can duplicate a step with everything inside it, from the right-click menu or with `Ctrl+D`.
+- The right-click menu of the designer has a new look: the step's name and kind, a bar of icon buttons, and shortcuts.
+  It stays inside the window and works with the arrow keys, `Enter` and `Esc`.
 - `capabilities` follows the W3C style. Rules, jobs, stages and Parallel entries keep any `<vendor>:options` block when
   the designer opens and saves an automation; `sqd:options` is the designer's own. See
   [Automation API](rest-api/automation.md).
