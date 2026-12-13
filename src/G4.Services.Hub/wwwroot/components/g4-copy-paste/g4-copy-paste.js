@@ -18,6 +18,8 @@
  * - Ctrl/Cmd+V on a region tries its inside first, then the place after it. Right after copying that same
  *   region the copy goes after it, so a region never lands inside itself by accident.
  * - Duplicate in the menu is the designer's own item, which the plugin turns on (the isDuplicable setting).
+ * - A paste or a duplicate asks the designer's own canInsertStep setting first, as a drop from the toolbox
+ *   does, so a canvas that takes no steps now (an open template) takes none from here either.
  * - The shortcuts use the page's copy and paste events, which need no clipboard permission, and leave
  *   text fields and selected text to the browser.
  * - Uses only what the designer bundle exports and the designer's configuration: the contextMenu designer
@@ -55,6 +57,7 @@
         + 'Ctrl+C and Ctrl+V.';
     const PLACE_REFUSED_NOTICE = 'This step cannot be pasted here. Stages go at the top level, jobs into a stage, and '
         + 'actions into a job.';
+    const READ_ONLY_NOTICE = 'Steps cannot be added here: this view is read-only.';
 
     // Fields that take text; while one has the focus, the shortcuts belong to it.
     const TEXT_FIELD_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -81,11 +84,24 @@
         // Access to the system clipboard, from the plugin host.
         #clipboard = null;
 
+        // The designer's configuration, whose canInsertStep setting is asked before every paste.
+        #configuration = null;
+
         // The designer's way to run the configuration's action handler.
         #customActionApi = null;
 
         // The designer, once it was created; the menu and the shortcuts work only after that.
         #designer = null;
+
+        /**
+         * Creates the session of one designer.
+         *
+         * @param {Object} configuration - The designer's configuration. It is read at every paste, not
+         *     here, since the plugins registered after this one still add to it.
+         */
+        constructor(configuration) {
+            this.#configuration = configuration;
+        }
 
         /**
          * Connects the session to its designer once the designer is created.
@@ -262,11 +278,21 @@
             event.preventDefault();
 
             // A key that is held down makes one copy, not one per repeat.
-            if (!event.repeat) {
-                const { parentSequence, step } = selection;
-
-                this.#insertSteps([newStepCopy(step)], getPlaceAfter(step, parentSequence));
+            if (event.repeat) {
+                return;
             }
+
+            const { parentSequence, step } = selection;
+            const newSteps = [newStepCopy(step)];
+            const place = getPlaceAfter(step, parentSequence);
+
+            if (!this.#testInsertAllowed(newSteps, place)) {
+                showNotice(READ_ONLY_NOTICE);
+
+                return;
+            }
+
+            this.#insertSteps(newSteps, place);
         }
 
         /**
@@ -351,7 +377,16 @@
         #pasteSteps(steps, places) {
             const definition = this.#designer.getDefinition();
             const newSteps = steps.map((step) => newStepCopy(step));
-            const place = places.find((candidate) => testPlace(definition, candidate, newSteps));
+            const allowedPlaces = places.filter((candidate) => this.#testInsertAllowed(newSteps, candidate));
+
+            // A canvas that takes no steps now refuses the paste before the placement rules are asked.
+            if (allowedPlaces.length === 0) {
+                showNotice(READ_ONLY_NOTICE);
+
+                return;
+            }
+
+            const place = allowedPlaces.find((candidate) => testPlace(definition, candidate, newSteps));
 
             if (!place) {
                 showNotice(PLACE_REFUSED_NOTICE);
@@ -360,6 +395,19 @@
             }
 
             this.#insertSteps(newSteps, place);
+        }
+
+        /**
+         * Tests whether the designer's configuration lets steps be added at a place.
+         *
+         * @param {Array<Object>} steps - The steps to add.
+         * @param {{ index: number, sequence: Array<Object> }} place - Where to add them.
+         * @returns {boolean} True when the canInsertStep setting takes every step, or there is no such setting.
+         */
+        #testInsertAllowed(steps, place) {
+            const canInsertStep = this.#configuration.steps?.canInsertStep;
+
+            return steps.every((step) => canInsertStep?.(step, place.sequence, place.index) ?? true);
         }
 
         /**
@@ -651,7 +699,7 @@
          * @returns {G4CopyPasteSession} The session of that designer.
          */
         install(configuration) {
-            const session = new G4CopyPasteSession();
+            const session = new G4CopyPasteSession(configuration);
             const extensions = configuration.extensions ?? [];
             const previousMenu = extensions.findLast((extension) => extension.contextMenu)?.contextMenu;
 

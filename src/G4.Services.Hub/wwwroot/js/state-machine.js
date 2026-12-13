@@ -433,6 +433,10 @@ class StateMachineSteps {
 		// Set the remaining properties of the new G4 step object
 		step.categories = manifest.categories ? manifest.categories.join("|").toUpperCase() : "";
 		step.capabilities = {};
+
+		// Mark a step whose plugin is a template, so the designer can offer opening it.
+		Utilities.setTemplateSource(step.capabilities, manifest);
+
 		step.description = manifest.summary ? manifest.summary.join('\n') : 'Description not provided.';
 		step.id = Utilities.newUid();
 		step.name = label;

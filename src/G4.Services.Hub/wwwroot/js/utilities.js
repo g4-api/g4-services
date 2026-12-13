@@ -443,6 +443,62 @@
     }
 
     /**
+     * Writes into a step's capabilities whether its plugin is a template, as the plugin's manifest says.
+     *
+     * The mark is `source: "template"` in the designer's own block, `sqd:options`, so the step carries it
+     * into the saved automation and back like every other vendor option. The designer reads the mark, never
+     * the manifest, to offer opening the template.
+     *
+     * @remarks
+     * Mutates the capabilities. The manifest decides: a template gets the mark, and any other plugin loses
+     * a mark it was saved with. Without a manifest (a plugin the Hub does not have) nothing changes, so the
+     * saved mark stays. A block left empty is removed, so an unmarked step is saved exactly as before.
+     *
+     * @param {Object} capabilities - The step's capabilities.
+     * @param {Object} manifest - The manifest of the step's plugin; may be missing.
+     */
+    static setTemplateSource(capabilities, manifest) {
+        // The designer's own vendor block, and the value that marks a template in it.
+        const designerOptionsKey = 'sqd:options';
+        const templateSource = 'template';
+
+        // Without a manifest there is nothing to decide by.
+        if (!manifest) {
+            return;
+        }
+
+        // The Hub writes the source in its own letter case ("Template").
+        const manifestSource = typeof manifest.source === 'string' ? manifest.source.toLowerCase() : '';
+        const isTemplate = manifestSource === templateSource;
+        const { source: savedSource, ...otherOptions } = capabilities[designerOptionsKey] ?? {};
+
+        // Keep a source this code does not know; only the template mark is decided here.
+        const isOtherSource = savedSource !== undefined && savedSource !== templateSource;
+        const sourceOptions = isOtherSource ? { source: savedSource } : {};
+        const options = isTemplate ? { ...otherOptions, source: templateSource } : { ...otherOptions, ...sourceOptions };
+
+        // Write the block back only when it holds something.
+        delete capabilities[designerOptionsKey];
+
+        if (Object.keys(options).length > 0) {
+            capabilities[designerOptionsKey] = options;
+        }
+    }
+
+    /**
+     * Tests whether a step, or an entry of a built automation, is marked as a template.
+     *
+     * @remarks
+     * Compute-only. See setTemplateSource for the mark.
+     *
+     * @param {Object} entry - The step or the entry; may be missing.
+     * @returns {boolean} True when it carries `source: "template"` in its `sqd:options` block.
+     */
+    static testTemplateSource(entry) {
+        return entry?.capabilities?.['sqd:options']?.source === 'template';
+    }
+
+    /**
      * Invokes an event of a specified type on all elements matching a selector.
      *
      * @param {Object}  options            - Options for the event invocation.

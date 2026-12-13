@@ -1,6 +1,6 @@
 /**
- * Dependency-free `node --test` suite for the disabled steps, the copy and paste, and the context menu designer
- * plugins, and for the `<vendor>:options` capabilities contract they rely on.
+ * Dependency-free `node --test` suite for the disabled steps, the copy and paste, the template folders, and the
+ * context menu designer plugins, and for the `<vendor>:options` capabilities contract they rely on.
  *
  * The Hub serves these files as plain browser scripts. Instead of changing their module format, this suite runs them
  * in one `node:vm` context in the order the canvas page loads them, with small stand-ins for the page, the designer
@@ -28,6 +28,7 @@ const SCRIPT_PATHS = [
     'components/g4-designer-plugins/g4-designer-plugins.js',
     'components/g4-disabled-steps/g4-disabled-steps.js',
     'components/g4-copy-paste/g4-copy-paste.js',
+    'components/g4-template-folders/g4-template-folders.js',
     'components/g4-context-menu/g4-context-menu.js',
     'js/state-machine.js'
 ];
@@ -37,6 +38,12 @@ const DISABLED_CAPABILITIES = { 'sqd:options': { disabled: true } };
 
 // The notice shown when a step does not belong where it was pasted.
 const REFUSED_PLACE_PATTERN = /cannot be pasted here/;
+
+// The capabilities block that marks a step, or its automation entry, as a template.
+const TEMPLATE_CAPABILITIES = { 'sqd:options': { source: 'template' } };
+
+// The notice shown when the canvas takes no steps, as while a template is open.
+const READ_ONLY_PATTERN = /read-only/;
 
 /**
  * Stands in for one page element: the members the context menu plugin reads and writes, and no more.
@@ -66,6 +73,11 @@ class FakeElement {
     /** Keeps the listener, so a test can raise the event. */
     addEventListener(type, listener) {
         this.listeners[type] = listener;
+    }
+
+    /** Tells whether the element is, or holds, another element. */
+    contains(element) {
+        return element === this || this.children.some((child) => child.contains?.(element) === true);
     }
 
     /** Adds the elements at the end. */
@@ -343,10 +355,11 @@ describe('Copy and paste plugin', () => {
     });
 
     it("turns on the designer's own Duplicate, unless the page decides about it", () => {
+        // The page's own rule still answers, although the template folders plugin asks it through its own.
         const decide = () => false;
 
         assert.equal(startPage().configuration.steps.isDuplicable(), true);
-        assert.equal(startPage({ steps: { isDuplicable: decide } }).configuration.steps.isDuplicable, decide);
+        assert.equal(startPage({ steps: { isDuplicable: decide } }).configuration.steps.isDuplicable(), false);
     });
 
     it('refuses a place the placement rules do not allow, and leaves the automation as it was', async () => {
@@ -385,6 +398,178 @@ describe('Copy and paste plugin', () => {
     });
 });
 
+describe('Utilities.setTemplateSource', () => {
+    it('marks a step of a template, in any letter case of the source, and keeps its other options', () => {
+        const { setTemplateSource, testTemplateSource } = startPage();
+        const capabilities = structuredClone(DISABLED_CAPABILITIES);
+
+        setTemplateSource(capabilities, { source: 'Template' });
+
+        assert.deepEqual(convertToPlain(capabilities), { 'sqd:options': { disabled: true, source: 'template' } });
+        assert.equal(testTemplateSource({ capabilities }), true);
+    });
+
+    it('takes a saved mark off a step whose plugin is not a template, and leaves no empty block', () => {
+        const { setTemplateSource, testTemplateSource } = startPage();
+        const capabilities = structuredClone(TEMPLATE_CAPABILITIES);
+
+        setTemplateSource(capabilities, { source: 'Code' });
+
+        assert.deepEqual(convertToPlain(capabilities), {});
+        assert.equal(testTemplateSource({ capabilities }), false);
+    });
+
+    it('keeps the saved mark when the plugin has no manifest', () => {
+        const { setTemplateSource } = startPage();
+        const capabilities = structuredClone(TEMPLATE_CAPABILITIES);
+
+        setTemplateSource(capabilities, undefined);
+
+        assert.deepEqual(convertToPlain(capabilities), TEMPLATE_CAPABILITIES);
+    });
+
+    it('is written by the step factory, so a step from the toolbox carries the mark', () => {
+        const { newG4Step } = startPage();
+        const templateStep = newG4Step({ key: 'Login', pluginType: 'Action', source: 'Template' }, 'Login');
+        const codeStep = newG4Step({ key: 'Click', pluginType: 'Action', source: 'Code' }, 'Click');
+
+        assert.deepEqual(convertToPlain(templateStep.capabilities), TEMPLATE_CAPABILITIES);
+        assert.deepEqual(convertToPlain(codeStep.capabilities), {});
+    });
+});
+
+describe('Template folders plugin', () => {
+    it('offers Open template only on a template, and opens it with the Hub\'s rules as hidden steps', async () => {
+        const { addTemplateStep, clickMenuItem, definition, getMenuLabels, state } = startPage();
+        const [job] = definition.sequence[0].sequence;
+        const template = addTemplateStep('Login', [newRule('InvokeClick'), newRule('SendKeys')]);
+
+        assert.equal(getMenuLabels(job.sequence[0]).includes('Open template'), false);
+        assert.equal(getMenuLabels(template).includes('Open template'), true);
+
+        await clickMenuItem(template, 'Open template');
+
+        assert.deepEqual(convertToPlain(state.folderPath), [template.id]);
+        assert.deepEqual(template.sequence.map((step) => step.pluginName), ['InvokeClick', 'SendKeys']);
+        assert.equal(Object.keys(template).includes('sequence'), false);
+        assert.equal(JSON.stringify(definition).includes('SendKeys'), false);
+        assert.equal(state.selectedStepId, template.id);
+    });
+
+    it('makes the canvas read-only while a template is open, and gives it back on leaving', async () => {
+        const { addTemplateStep, clickMenuItem, configuration, getMenuLabels, pressPaste, state } = startPage();
+        const template = addTemplateStep('Login', [newRule('InvokeClick')]);
+        const ruleNames = [
+            'canDeleteStep', 'canInsertStep', 'canMoveStep', 'isDeletable', 'isDraggable', 'isDuplicable'
+        ];
+        const getAnswers = () => ruleNames.map((ruleName) => configuration.steps[ruleName]());
+
+        assert.deepEqual(getAnswers(), [true, true, true, true, true, true]);
+
+        await clickMenuItem(template, 'Open template');
+
+        const [innerStep] = template.sequence;
+
+        assert.deepEqual(getAnswers(), [false, false, false, false, false, false]);
+        assert.equal(configuration.placeholder.canCreate(), false);
+        assert.deepEqual(convertToPlain(getMenuLabels(innerStep)), ['Copy', 'Leave template']);
+
+        // A paste is refused like any other change.
+        state.selectedStepId = innerStep.id;
+        pressPaste([newStep('Copied', { componentType: 'task', pluginName: 'InvokeClick' })]);
+
+        assert.match(state.noticeText, READ_ONLY_PATTERN);
+        assert.equal(template.sequence.length, 1);
+
+        clickMenuItem(innerStep, 'Leave template');
+
+        assert.deepEqual(convertToPlain(state.folderPath), []);
+        assert.equal('sequence' in template, false);
+        assert.deepEqual(getAnswers(), [true, true, true, true, true, true]);
+        assert.equal(configuration.placeholder.canCreate(), true);
+    });
+
+    it('opens a template inside a template, and refuses one that holds itself', async () => {
+        const { addTemplateStep, clickMenuItem, pressKey, state } = startPage();
+        const innerTemplates = { Inner: [newRule('InvokeClick')] };
+        const template = addTemplateStep('Login', [newRule('Inner'), newRule('Login')], innerTemplates);
+
+        await clickMenuItem(template, 'Open template');
+
+        const [innerTemplate, sameTemplate] = template.sequence;
+
+        await clickMenuItem(innerTemplate, 'Open template');
+
+        assert.deepEqual(convertToPlain(state.folderPath), [template.id, innerTemplate.id]);
+
+        // Escape goes up one level.
+        pressKey({ key: 'Escape' });
+
+        assert.deepEqual(convertToPlain(state.folderPath), [template.id]);
+
+        await clickMenuItem(sameTemplate, 'Open template');
+
+        assert.match(state.noticeText, /contains itself/);
+        assert.deepEqual(convertToPlain(state.folderPath), [template.id]);
+    });
+
+    it('opens the selected template with Enter, and says so when the Hub does not have it', async () => {
+        const { addTemplateStep, pressKey, state } = startPage();
+        const template = addTemplateStep('Login', [newRule('InvokeClick')]);
+        const missingTemplate = addTemplateStep('Removed', null);
+
+        state.selectedStepId = template.id;
+        pressKey({ key: 'Enter' });
+        await waitForPage();
+
+        assert.deepEqual(convertToPlain(state.folderPath), [template.id]);
+
+        pressKey({ key: 'Escape' });
+        state.selectedStepId = missingTemplate.id;
+        pressKey({ key: 'Enter' });
+        await waitForPage();
+
+        assert.match(state.noticeText, /no template named 'Removed'/);
+        assert.deepEqual(convertToPlain(state.folderPath), []);
+    });
+
+    it('opens no template during a run, and a run or a new automation closes the open one', async () => {
+        const { addTemplateStep, clickMenuItem, getMenuLabels, raiseDesignerEvent, state } = startPage();
+        const template = addTemplateStep('Login', [newRule('InvokeClick')]);
+
+        await clickMenuItem(template, 'Open template');
+        state.isReadonly = true;
+        raiseDesignerEvent('onIsReadonlyChanged', true);
+
+        assert.deepEqual(convertToPlain(state.folderPath), []);
+        assert.equal('sequence' in template, false);
+        assert.equal(getMenuLabels(template).includes('Open template'), false);
+
+        state.isReadonly = false;
+        await clickMenuItem(template, 'Open template');
+        raiseDesignerEvent('onDefinitionChanged', { changeType: 8 });
+
+        assert.deepEqual(convertToPlain(state.folderPath), []);
+        assert.equal(getMenuLabels(template).includes('Leave template'), false);
+    });
+
+    it('draws a button on a template step only, and a click on it opens the template', () => {
+        const { addTemplateStep, definition, wrapStepView } = startPage();
+        const template = addTemplateStep('Login', []);
+        const [action] = definition.sequence[0].sequence[0].sequence;
+        const actionView = wrapStepView(action);
+        const templateView = wrapStepView(template);
+        const [button] = templateView.g.children;
+
+        assert.equal(actionView.g.children.length, 0);
+        assert.equal(actionView.resolveClick({ element: actionView.g }), true);
+        assert.equal(templateView.resolveClick({ element: templateView.g }), true);
+        assert.deepEqual(convertToPlain(templateView.resolveClick({ element: button }).action), {
+            type: 'g4-template-folders:open'
+        });
+    });
+});
+
 describe('Context menu plugin', () => {
     it('arranges the items as a header, a bar, the paste places, and the rest', () => {
         const { definition, openMenu } = startPage();
@@ -405,6 +590,15 @@ describe('Context menu plugin', () => {
         const { sections } = openMenu(definition.sequence[0], ['Copy', 'Open the report']);
 
         assert.deepEqual(sections, [['Copy'], ['Open the report']]);
+    });
+
+    it('names a template in the header, and lists opening and leaving it with the rest', () => {
+        const { addTemplateStep, openMenu } = startPage();
+        const template = addTemplateStep('Login', []);
+        const { header, sections } = openMenu(template, ['Copy', 'Open template', 'Leave template', 'Select']);
+
+        assert.deepEqual(header, ['Login', 'Template']);
+        assert.deepEqual(sections, [['Copy'], ['Open template', 'Leave template', 'Select']]);
     });
 
     it('arranges the menu of the empty canvas, which has no header', () => {
@@ -510,7 +704,9 @@ function newStep(name, members) {
  */
 function startPage(configuration = {}) {
     const invokedCalls = [];
-    const state = { clipboardText: '', insertedStepIds: [], isReadonly: false };
+    const state = { clipboardText: '', folderPath: [], insertedStepIds: [], isReadonly: false };
+    const templates = {};
+    const designerListeners = { onDefinitionChanged: [], onIsReadonlyChanged: [] };
     let nextId = 0;
 
     // Stand in for the automation on the canvas: a Stage, a Job, an action, and an empty loop.
@@ -539,7 +735,7 @@ function startPage(configuration = {}) {
     const pageListeners = {};
     const pageDocument = {
         addEventListener: (type, listener) => {
-            pageListeners[type] = listener;
+            pageListeners[type] = [...pageListeners[type] ?? [], listener];
         },
         body: {
             append: (element) => {
@@ -578,14 +774,32 @@ function startPage(configuration = {}) {
         selectStepById: (stepId) => {
             state.selectedStepId = stepId;
         },
+        state: {
+            onDefinitionChanged: { subscribe: (listener) => designerListeners.onDefinitionChanged.push(listener) },
+            onIsReadonlyChanged: { subscribe: (listener) => designerListeners.onIsReadonlyChanged.push(listener) }
+        },
         updateRootComponent: () => undefined
     };
+
+    // Stand in for the Hub client: it returns the template a test registered, or none.
+    const client = {
+        getTemplate: async (key) => (templates[key] ? { key, rules: templates[key] } : null)
+    };
+
+    // Stand in for the page's rule converter: a template's rule becomes a step that carries the mark.
+    const newRuleStep = (rule) => newStep(rule.pluginName, {
+        capabilities: rule.pluginName in templates ? structuredClone(TEMPLATE_CAPABILITIES) : {},
+        componentType: 'task',
+        id: `${rule.pluginName}-step-${nextId += 1}`,
+        pluginName: rule.pluginName
+    });
     const connection = {
         invoke: async (methodName, ...methodArguments) => {
             invokedCalls.push({ methodArguments, methodName });
         }
     };
     const context = vm.createContext({
+        _client: client,
         _connection: connection,
         console,
         document: pageDocument,
@@ -602,7 +816,10 @@ function startPage(configuration = {}) {
             },
             platform: 'Win32'
         },
+        newRuleStep,
         sequentialWorkflowDesigner: {
+            ClickCommandType: { triggerCustomAction: 4 },
+            DefinitionChangeType: { rootReplaced: 8 },
             Designer: { create: () => designer },
             Dom: { svg: () => new FakeElement() },
             Uid: {
@@ -624,6 +841,7 @@ function startPage(configuration = {}) {
         vm.runInContext(script, context, { filename: scriptPath });
     }
 
+    const pageStateMachineSteps = vm.runInContext('StateMachineSteps', context);
     const pageUtilities = vm.runInContext('Utilities', context);
 
     // Create the designer the way the page does, then connect the menu to the action handler.
@@ -638,13 +856,31 @@ function startPage(configuration = {}) {
             configuration.customActionHandler(actionToRun, step, sequence, handlerContext);
         }
     };
+    // Draw the plugins' own parts of the page, as the designer does, with the folder path a test reads.
+    const designerApi = {
+        pathBar: {
+            setFolderPath: (folderPath) => {
+                state.folderPath = folderPath;
+            }
+        }
+    };
+
+    configuration.extensions
+        .flatMap((extension) => extension.uiComponents ?? [])
+        .forEach((component) => component.create(new FakeElement(), designerApi));
+
     const { contextMenu } = configuration.extensions.findLast((extension) => extension.contextMenu);
+    const viewWrapper = configuration.extensions
+        .findLast((extension) => extension.stepComponentViewWrapper)
+        .stepComponentViewWrapper;
     const itemsProvider = contextMenu.createItemsProvider(customActionApi);
     const getMenuItems = (step) => itemsProvider.getItems(step, getParentSequence(step.id), definition);
 
     // Raise a page event on the canvas, where no text field has the focus.
     const raisePageEvent = (type, members) => {
-        pageListeners[type]({ composedPath: () => [pageDocument.body], preventDefault: () => undefined, ...members });
+        const event = { composedPath: () => [pageDocument.body], preventDefault: () => undefined, ...members };
+
+        pageListeners[type].forEach((listener) => listener(event));
     };
 
     // Open a menu with the given items, as the designer adds it to the page, and read what became of it.
@@ -667,6 +903,19 @@ function startPage(configuration = {}) {
     };
 
     return {
+        addTemplateStep: (name, rules, innerTemplates = {}) => {
+            const template = newStep(name, {
+                capabilities: structuredClone(TEMPLATE_CAPABILITIES),
+                componentType: 'task',
+                pluginName: name
+            });
+
+            // Register the template's rules with the Hub stand-in; null stands for a template the Hub lacks.
+            Object.assign(templates, innerTemplates, rules === null ? {} : { [name]: rules });
+            job.sequence.push(template);
+
+            return template;
+        },
         clickMenuItem: (step, label) => getMenuItems(step).find((item) => item.label === label).callback(),
         configuration,
         connection,
@@ -674,8 +923,15 @@ function startPage(configuration = {}) {
         getMenuLabels: (step) => getMenuItems(step).map((item) => item.label),
         getVendorOptions: (capabilities) => pageUtilities.getVendorOptions(capabilities),
         invokedCalls,
+        newG4Step: (manifest, pluginName) => pageStateMachineSteps.newG4Step(manifest, pluginName),
         openMenu,
         pressKey: (members) => raisePageEvent('keydown', members),
+        raiseDesignerEvent: (name, value) => designerListeners[name].forEach((listener) => listener(value)),
+        setTemplateSource: (capabilities, manifest) => pageUtilities.setTemplateSource(capabilities, manifest),
+        testTemplateSource: (entry) => pageUtilities.testTemplateSource(entry),
+        wrapStepView: (step) => viewWrapper.wrap(
+            { g: new FakeElement(), height: 40, resolveClick: () => true, width: 120 },
+            { parentSequence: getParentSequence(step.id), step }),
         pressPaste: (steps) => {
             const text = JSON.stringify({ g4ClipboardType: 'sqd-steps', steps });
 
@@ -683,4 +939,15 @@ function startPage(configuration = {}) {
         },
         state
     };
+}
+
+/**
+ * Waits until the page stand-in finished what a key press started, such as reading a template.
+ *
+ * @returns {Promise<void>} Resolves after every pending promise of the page ran.
+ */
+function waitForPage() {
+    return new Promise((resolve) => {
+        setImmediate(resolve);
+    });
 }
