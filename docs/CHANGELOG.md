@@ -16,6 +16,12 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
 - The designer can duplicate a step with everything inside it, from the right-click menu or with `Ctrl+D`.
 - The right-click menu of the designer has a new look: the step's name and kind, a bar of icon buttons, and shortcuts.
   It stays inside the window and works with the arrow keys, `Enter` and `Esc`.
+- The designer can show what is inside a template. A template step has a round button; the button, **Open template** in
+  the right-click menu, or `Enter` on the selected step opens it, and the canvas shows the template's steps as the Hub
+  has them now. A template inside a template opens the same way. A path bar over the canvas leads back, and `Esc` goes up
+  one level. The view is read-only; a step can be copied out and pasted into the automation.
+- A step whose plugin is a template carries `"source": "template"` in its `sqd:options` block. The designer writes it
+  when it creates or loads the step, so an automation with a template step is saved with it from then on.
 - `capabilities` follows the W3C style. Rules, jobs, stages and Parallel entries keep any `<vendor>:options` block when
   the designer opens and saves an automation; `sqd:options` is the designer's own. See
   [Automation API](rest-api/automation.md).
@@ -24,6 +30,7 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
 
 - Undo in the designer no longer brings back the automation that was open before the current one. The first Undo after
   loading an automation and editing it now takes back only the edit.
+- The items of the designer's right-click menu no longer move when the pointer is over them.
 
 ## 2026.12.04.95
 

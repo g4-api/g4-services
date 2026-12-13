@@ -30,10 +30,14 @@ block.
 | `displayName` | Designer | The name of the step on the canvas; rules only |
 | `sqd:options` | Designer | Options of the workflow designer (`sqd` stands for Sequential Workflow Designer) |
 | `sqd:options.disabled` | Designer | `true` leaves the entry, and everything inside it, out of the runs the designer starts |
+| `sqd:options.source` | Designer | `template` marks a rule whose plugin is a template, so the designer offers to open it; rules only |
 | `<vendor>:options` | The vendor | Any other block; the designer keeps it unchanged when it opens and saves the automation |
 
 > **Important:** The engine does not read `sqd:options`. The designer removes disabled entries before it starts a run.
 > Every other caller, such as this API, a bot or G4 Studio Test Wright, runs them.
+
+The designer writes `sqd:options.source` itself, from the manifest of the rule's plugin, every time it creates or loads
+the rule. A value written by hand is replaced, and a rule that carries the mark never holds the template's own rules.
 
 ## Actions at a glance
 

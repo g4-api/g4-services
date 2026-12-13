@@ -45,6 +45,19 @@
     padding: 0;
 }
 
+/*
+ * The designer's own hover rule sets the whole font of an item, which would change its text size and line
+ * height under the pointer and move the item. These rules name one class more than it, so the sizes stay.
+ */
+.g4-context-menu.sqd-context-menu .g4-context-menu__item:is(:focus, :hover) {
+    font-size: 13px;
+    line-height: 1.2;
+}
+
+.g4-context-menu.sqd-context-menu .g4-context-menu__section--tools .g4-context-menu__item:is(:focus, :hover) {
+    font-size: 11px;
+}
+
 .g4-context-menu .g4-context-menu__icon {
     flex: none;
     height: 16px;

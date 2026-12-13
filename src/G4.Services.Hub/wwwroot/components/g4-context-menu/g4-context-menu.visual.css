@@ -46,12 +46,17 @@
     border-top: var(--g4-context-menu-line);
 }
 
-.g4-context-menu .g4-context-menu__icon {
+.g4-context-menu .g4-context-menu__icon--line {
     fill: none;
     stroke: currentcolor;
     stroke-linecap: round;
     stroke-linejoin: round;
     stroke-width: 2;
+}
+
+.g4-context-menu .g4-context-menu__icon--solid {
+    fill: currentcolor;
+    stroke: none;
 }
 
 .g4-context-menu .g4-context-menu__hint {

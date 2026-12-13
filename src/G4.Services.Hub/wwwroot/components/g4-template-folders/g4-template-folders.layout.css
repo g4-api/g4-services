@@ -1,0 +1,71 @@
+/*
+ * G4 template folders layout. The path bar sits at the top of the canvas, between the toolbox and the
+ * editor panel (whose widths css/designer-blueprint-layout.css defines), and keeps to one line: a long
+ * name is cut, never wrapped. The plugin places the open button with SVG
+ * attributes, so the layout only routes the pointer to its round background. The notice sits centered at
+ * the bottom of the page and lets the pointer through, since it has nothing to click.
+ */
+.g4-template-folders__path {
+    align-items: center;
+    box-sizing: border-box;
+    display: flex;
+    font-size: 13px;
+    gap: 6px;
+    height: 34px;
+    left: calc(var(--toolbox-width, 182px) + 30px);
+    line-height: 1.2;
+    max-width: calc(100% - var(--toolbox-width, 182px) - var(--smart-editor-width, 350px) - 100px);
+    padding: 0 12px;
+    position: absolute;
+    top: 10px;
+    z-index: 20;
+}
+
+.sqd-layout-mobile .g4-template-folders__path {
+    left: 10px;
+    max-width: calc(100% - 20px);
+}
+
+.g4-template-folders__path[hidden] {
+    display: none;
+}
+
+.g4-template-folders__path-item {
+    flex: 0 1 auto;
+    font-size: 13px;
+    margin: 0;
+    max-width: 14rem;
+    min-width: 2rem;
+    overflow: hidden;
+    padding: 4px 2px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.g4-template-folders__path-item:first-child,
+.g4-template-folders__path-separator,
+.g4-template-folders__path-tag {
+    flex: none;
+}
+
+.g4-template-folders__path-tag {
+    font-size: 11px;
+    margin-left: 8px;
+    padding: 2px 6px;
+}
+
+.g4-template-folders__button-icon {
+    pointer-events: none;
+}
+
+.g4-template-folders__notice {
+    bottom: 2rem;
+    left: 50%;
+    max-width: min(32rem, calc(100vw - 2rem));
+    padding: 0.75rem 1rem;
+    pointer-events: none;
+    position: fixed;
+    transform: translateX(-50%);
+    width: max-content;
+    z-index: 2000000000;
+}
