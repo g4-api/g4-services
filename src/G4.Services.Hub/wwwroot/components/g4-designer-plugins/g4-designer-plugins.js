@@ -13,13 +13,18 @@
  *   after this file and before the designer is created.
  * - register(plugin): plugin.name names it (and its saved state); plugin.install(configuration) runs
  *   before each designer is created, may change the configuration, and returns the instance for that
- *   designer, or nothing. The instance's attach(designer, stateContext) runs right after the designer is
- *   created; its optional receiveState(state) runs when saved state arrives later (VS Code).
+ *   designer, or nothing. The instance's attach(designer, stateContext, clipboard) runs right after the
+ *   designer is created; its optional receiveState(state) runs when saved state arrives later (VS Code).
  * - stateContext: readState(documentTitle) and saveState(documentTitle, state) keep a plugin's state for
  *   one automation in the current state storage.
  * - setStateStorage(storage): replaces where state is kept. The default keeps it in the browser's
  *   localStorage, keyed by plugin name and automation title; the VS Code designer replaces it with one
  *   that keeps it in the extension, keyed by the bot file, and calls receiveState when it arrives.
+ * - clipboard: readText() and writeText(text) reach the system clipboard; both return a promise that
+ *   rejects when the clipboard cannot be reached.
+ * - setClipboard(clipboard): replaces how the clipboard is reached. The default is the browser's own
+ *   navigator.clipboard; the VS Code designer replaces it with one that asks the extension, because a
+ *   webview cannot read the clipboard itself.
  * - A plugin that throws is reported in the console and skipped, so it cannot stop the designer.
  */
 (() => {
@@ -36,6 +41,9 @@
 
     // The instances of the most recently created designer, so state that arrives later reaches them.
     let installedInstances = [];
+
+    // How plugins reach the system clipboard; replaced by the host page when the browser cannot read it.
+    let clipboardProvider = newBrowserClipboard();
 
     // Where plugin state is kept; replaced by the host page when the browser storage does not persist.
     let stateStorage = newLocalStateStorage();
@@ -75,6 +83,16 @@
             }
 
             plugins.push(plugin);
+        },
+
+        /**
+         * Replaces how plugins reach the system clipboard.
+         *
+         * @param {{ readText: Function, writeText: Function }} clipboard - readText() resolves the
+         *     clipboard's text; writeText(text) resolves once the text is on the clipboard.
+         */
+        setClipboard(clipboard) {
+            clipboardProvider = clipboard;
         },
 
         /**
@@ -123,7 +141,9 @@
             // Create the designer exactly as the page asked, with the configuration the plugins extended.
             const designer = createDesigner.call(this, placeholder, startDefinition, configuration);
 
-            // Hand the designer to each instance, with access to its own saved state.
+            // Hand the designer to each instance, with access to its own saved state and the clipboard.
+            const clipboard = newClipboardAccess();
+
             for (const installedInstance of instances) {
                 if (typeof installedInstance.instance.attach !== 'function') {
                     continue;
@@ -131,7 +151,7 @@
 
                 const stateContext = newStateContext(installedInstance.name);
 
-                invokeSafely(installedInstance.name, () => installedInstance.instance.attach(designer, stateContext));
+                invokeSafely(installedInstance.name, () => installedInstance.instance.attach(designer, stateContext, clipboard));
             }
 
             // Remember the instances, so state that arrives later reaches this designer's plugins.
@@ -156,6 +176,38 @@
 
             return undefined;
         }
+    }
+
+    /**
+     * Creates the default clipboard, the browser's own.
+     *
+     * @remarks
+     * Compute-only factory. The browser may ask the user once before the page reads the clipboard, and
+     * rejects when the user refuses or the page is not served from a secure address.
+     *
+     * @returns {{ readText: Function, writeText: Function }} The clipboard.
+     */
+    function newBrowserClipboard() {
+        return {
+            readText: async () => navigator.clipboard.readText(),
+            writeText: async (text) => navigator.clipboard.writeText(text)
+        };
+    }
+
+    /**
+     * Creates the clipboard access a plugin instance gets.
+     *
+     * @remarks
+     * Resolves the clipboard on every call rather than once, so a clipboard the host page sets after the
+     * designer was created (VS Code) still applies.
+     *
+     * @returns {{ readText: Function, writeText: Function }} The clipboard access.
+     */
+    function newClipboardAccess() {
+        return {
+            readText: async () => clipboardProvider.readText(),
+            writeText: async (text) => clipboardProvider.writeText(text)
+        };
     }
 
     /**

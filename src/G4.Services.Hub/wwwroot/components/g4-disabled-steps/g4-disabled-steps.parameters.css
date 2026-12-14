@@ -1,0 +1,9 @@
+/*
+ * G4 disabled steps parameters. The grey and the white are the plugin's own, not theme colors: the badge
+ * must read as "off" in every theme, and never as the theme's error or warning color.
+ */
+:root {
+    --g4-disabled-steps-badge-background: #6b7280;
+    --g4-disabled-steps-badge-foreground: #ffffff;
+    --g4-disabled-steps-opacity: 0.35;
+}

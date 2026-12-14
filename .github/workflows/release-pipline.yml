@@ -272,7 +272,7 @@ jobs:
 
       - name: Invoke Designer Tests
         shell: pwsh
-        run: node --test ./src/G4.Services.Hub/test/validators.test.js
+        run: node --test "./src/G4.Services.Hub/test/*.test.js"
 
       - name: Upload Unit Test Results
         if: always()

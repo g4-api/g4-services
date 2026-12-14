@@ -1,0 +1,10 @@
+/*
+ * G4 copy and paste visual language: the notice looks like the designer's right-click menu.
+ */
+.g4-copy-paste__notice {
+    background: var(--g4-copy-paste-notice-background);
+    border-radius: var(--g4-copy-paste-notice-border-radius);
+    box-shadow: var(--g4-copy-paste-notice-shadow);
+    color: var(--g4-copy-paste-notice-foreground);
+    font: var(--g4-copy-paste-notice-font);
+}

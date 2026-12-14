@@ -1,0 +1,7 @@
+/*
+ * G4 interrupting steps parameters. The opacity is the plugin's own, not a theme value: a step the flow
+ * never reaches must read as "not part of the run" in every theme.
+ */
+:root {
+    --g4-interrupting-steps-unreachable-opacity: 0.4;
+}

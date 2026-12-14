@@ -3941,6 +3941,15 @@ class CustomFields {
                 })
                 : null;
 
+            // The editor follows the field as it is now, not as it was created: a field that was locked later
+            // (a read-only view of the step) opens a read-only editor, and a locked switch stays locked there.
+            const isFieldLocked = options.isReadonly === true || textareaElement.readOnly;
+            const isBase64Locked = base64ToggleInputs.some((toggleInput) => toggleInput.disabled);
+
+            if (editorBase64ToggleElement && isBase64Locked) {
+                editorBase64ToggleElement.querySelector('input').disabled = true;
+            }
+
             /**
              * Copies every editor edit to the field through its normal publication path.
              *
@@ -3972,7 +3981,7 @@ class CustomFields {
             editor.open({
                 focusReturnElement: textareaElement,
                 isJson: testJsonValue(),
-                isReadonly: options.isReadonly === true,
+                isReadonly: isFieldLocked,
                 selectionEnd: textareaElement.selectionEnd,
                 selectionStart: textareaElement.selectionStart,
                 text: textareaElement.value,

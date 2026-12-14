@@ -1,0 +1,7 @@
+/*
+ * G4 disabled steps layout. The plugin places every part of the badge with SVG attributes, so the layout
+ * only routes the pointer: the round background answers for the whole badge, and shows its tooltip.
+ */
+.g4-disabled-steps__badge-icon {
+    pointer-events: none;
+}

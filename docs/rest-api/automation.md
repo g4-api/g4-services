@@ -6,6 +6,39 @@ Base route: `/api/v4/g4/automation`
 
 `automation.json` in the examples is a `G4AutomationModel`. See [what an automation is](../../../g4-engine/docs/understand-a-g4-automation/01-what-an-automation-is.md) for a complete minimal sample.
 
+## Capabilities of an entry
+
+A rule, a job, a stage and a Parallel entry can carry a `capabilities` object. It follows the W3C style: generic keys
+sit directly in the object, and everything that belongs to one vendor or platform sits in its own `<vendor>:options`
+block.
+
+```json
+{
+    "$type": "Action",
+    "pluginName": "InvokeClick",
+    "capabilities": {
+        "displayName": "Sign in",
+        "sqd:options": {
+            "disabled": true
+        }
+    }
+}
+```
+
+| Key | Read by | Meaning |
+| --- | --- | --- |
+| `displayName` | Designer | The name of the step on the canvas; rules only |
+| `sqd:options` | Designer | Options of the workflow designer (`sqd` stands for Sequential Workflow Designer) |
+| `sqd:options.disabled` | Designer | `true` leaves the entry, and everything inside it, out of the runs the designer starts |
+| `sqd:options.source` | Designer | `template` marks a rule whose plugin is a template, so the designer offers to open it; rules only |
+| `<vendor>:options` | The vendor | Any other block; the designer keeps it unchanged when it opens and saves the automation |
+
+> **Important:** The engine does not read `sqd:options`. The designer and G4 Studio Test Wright remove disabled
+> entries before they start a run. Every other caller, such as this API or a bot, runs them.
+
+The designer writes `sqd:options.source` itself, from the manifest of the rule's plugin, every time it creates or loads
+the rule. A value written by hand is replaced, and a rule that carries the mark never holds the template's own rules.
+
 ## Actions at a glance
 
 | Verb | Route | Summary |

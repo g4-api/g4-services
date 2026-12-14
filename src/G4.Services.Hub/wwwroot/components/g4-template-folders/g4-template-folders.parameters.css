@@ -1,0 +1,26 @@
+/*
+ * G4 template folders parameters, mapped to the canvas theme (every theme file,
+ * designer-blueprint-parameters*.css, defines them). The path bar and the open button take the control
+ * bar's colors, since they are controls of the canvas; the notice takes the right-click menu's, like the
+ * notices of the other plugins.
+ */
+:root {
+    --g4-template-folders-button-background: var(--control-bar-button-background);
+    --g4-template-folders-button-border-color: var(--control-bar-button-hover-border-color);
+    --g4-template-folders-button-foreground: var(--control-bar-button-icon-path);
+    --g4-template-folders-locked-opacity: 0.75;
+    --g4-template-folders-notice-background: var(--context-menu-background);
+    --g4-template-folders-notice-border-radius: var(--border-radius);
+    --g4-template-folders-notice-font: var(--context-menu-font);
+    --g4-template-folders-notice-foreground: var(--context-menu-color);
+    --g4-template-folders-notice-shadow: var(--context-menu-box-shadow);
+    --g4-template-folders-path-background: var(--control-bar-background);
+    --g4-template-folders-path-border: var(--control-bar-border);
+    --g4-template-folders-path-border-radius: var(--border-radius);
+    --g4-template-folders-path-current-color: var(--context-menu-group-color);
+    --g4-template-folders-path-font-family: 'Inter', sans-serif;
+    --g4-template-folders-path-foreground: var(--context-menu-item-color);
+    --g4-template-folders-path-hover-color: var(--context-menu-item-hover-color);
+    --g4-template-folders-path-quiet-opacity: 0.7;
+    --g4-template-folders-path-shadow: var(--control-bar-box-shadow);
+}

@@ -1,0 +1,12 @@
+/*
+ * G4 interrupting steps visual language. A step the flow never reaches is dimmed with everything inside
+ * it, but its own badges stay clear. A step inside a region that is already dimmed is not dimmed a
+ * second time.
+ */
+.g4-interrupting-steps--unreachable > :not(.sqd-badges) {
+    opacity: var(--g4-interrupting-steps-unreachable-opacity);
+}
+
+.g4-interrupting-steps--unreachable .g4-interrupting-steps--unreachable > :not(.sqd-badges) {
+    opacity: 1;
+}

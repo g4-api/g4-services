@@ -432,11 +432,208 @@ const resetView = (observer) => {
 };
 
 /**
+ * Makes a definition the only entry of the designer's Undo history.
+ *
+ * The designer adds an entry for every edit but none for a definition that is set from outside. Without this
+ * entry, the first Undo after loading an automation would return to the one that was open before it.
+ *
+ * @param {Object} definition - The designer definition that is about to be shown.
+ */
+const resetUndoHistory = (definition) => {
+	const { DefinitionChangeType } = sequentialWorkflowDesigner;
+	const historyController = _designer.getHistoryController();
+
+	// Drop the entries of the previous automation.
+	historyController.stack.index = 0;
+	historyController.stack.items = [];
+
+	// Keep a copy of the new one, as the designer does for its first definition.
+	historyController.remember(definition, DefinitionChangeType.rootReplaced, null);
+};
+
+/**
+ * Retrieves a manifest from the cache based on the manifest name.
+ *
+ * This function iterates over the groups in the provided cache object and checks if the specified
+ * manifest name exists in any group. If found, it returns the associated `manifest` property.
+ */
+const getCachedManifest = (cache, manifestName) => {
+	// Iterate over each group in the cache by retrieving its keys.
+	for (const group of Object.keys(cache)) {
+		// Check if the manifest name exists in the current group.
+		if (manifestName in cache[group]) {
+			// Return the 'manifest' property from the matched manifest entry.
+			return cache[group][manifestName].manifest;
+		}
+	}
+};
+
+/**
+ * Recursively creates a new step from a rule.
+ *
+ * This helper function retrieves the manifest for the rule's plugin, creates a new step
+ * using the state machine factory, synchronizes it with the rule, and processes any nested
+ * rules or branches.
+ */
+const newRuleStep = (rule) => {
+	// Normalize extraction rules to use 'ExportData' as the plugin name if not specified.
+	if (rule["$type"].toUpperCase() === "EXTRACTION" && !rule.pluginName) {
+		rule.pluginName = 'ExportData'
+	}
+
+	// Retrieve the manifest for the rule's plugin from the cache.
+	const manifest = getCachedManifest(_cache, rule.pluginName);
+
+	// Create a new step using the state machine factory and the retrieved manifest.
+	const step = StateMachineSteps.newG4Step(manifest, rule.pluginName);
+
+	// Copy the per-field registry so each property and parameter restores its own representation state.
+	const ruleBase64EncodedFields = rule?.capabilities?.base64EncodedFields;
+	const isBase64EncodedFieldsObject = Utilities.assertObject(ruleBase64EncodedFields)
+		&& !Array.isArray(ruleBase64EncodedFields);
+
+	if (isBase64EncodedFieldsObject) {
+		step.capabilities.base64EncodedFields = {
+			parameters: Array.isArray(ruleBase64EncodedFields.parameters)
+				? [...ruleBase64EncodedFields.parameters]
+				: [],
+			properties: Array.isArray(ruleBase64EncodedFields.properties)
+				? [...ruleBase64EncodedFields.properties]
+				: []
+		};
+	} else {
+		// Preserve the former all-fields contract until the editor migrates it from bridge metadata.
+		step.capabilities.isBase64Encoded = rule?.capabilities?.isBase64Encoded === true;
+	}
+
+	// Keep the vendor options (such as the designer's disabled flag) as they were saved.
+	Object.assign(step.capabilities, Utilities.getVendorOptions(rule?.capabilities));
+
+	// The saved options replaced the template mark the factory wrote, so decide it again by the manifest:
+	// an automation saved before the mark existed gets it, and a plugin that is no longer a template loses it.
+	Utilities.setTemplateSource(step.capabilities, manifest);
+
+	// Compose the step label: keep the plugin's current name behaviour (its manifest name, or an
+	// explicit displayName override), then append the recorder-attached element name when present
+	// so recorded actions read as "<plugin> — <element>" without losing the plugin's own naming.
+	const baseName = rule?.capabilities?.displayName || step.name;
+	const elementName = rule?.capabilities?.elementName;
+	const composedName = elementName ? `${baseName} — ${elementName}` : baseName;
+
+	step.name = step?.pluginName?.toUpperCase() === 'MISSINGPLUGIN'
+		? `Missing Plugin (${composedName})`
+		: composedName;
+
+	// Ensure that the rule has 'rules' and 'branches' properties.
+	rule.rules = rule.rules || [];
+	rule.branches = rule.branches || {};
+	rule.transformers = rule.transformers || [];
+
+	// Determine if the rule contains nested rules or branch entries.
+	const branchesKeys = Object.keys(rule.branches);
+	const isRules = rule.rules.length > 0;
+	const isTransformers = rule.transformers.length > 0;
+	const isBranches = branchesKeys.length > 0;
+
+	// Synchronize the current step with the rule configuration.
+	_client.syncStep(step, rule);
+
+	// If no nested rules or branches exist, return the current step.
+	if (!isRules && !isBranches && !isTransformers) {
+		return step;
+	}
+
+	// If the rule contains nested child rules, process them recursively
+	if (isRules) {
+		// Initialize an empty array to hold the sequence of sub-steps
+		step.sequence = [];
+
+		// Iterate over each child rule in the "rules" array
+		for (const subRule of rule.rules) {
+			// Create a new step object based on the sub-rule definition
+			const subStep = newRuleStep(subRule);
+
+			// Synchronize the new sub-step with its original rule data
+			_client.syncStep(subStep, subRule);
+
+			// Add the synced sub-step to the sequence array
+			step.sequence.push(subStep);
+		}
+	}
+
+	// If there are transformer rules defined, process them recursively
+	if (isTransformers) {
+		// Initialize an empty array to hold the transformer sub-steps
+		step.transformers = [];
+
+		// Iterate over each transformer definition on the rule
+		for (const transformer of rule.transformers) {
+			// Create a new step object from this transformer definition
+			const subStep = newRuleStep(transformer);
+
+			// Sync the new sub-step with its source transformer data
+			_client.syncStep(subStep, transformer);
+
+			// Add the synced sub-step into the step's transformers array
+			step.transformers.push(subStep);
+		}
+	}
+
+	// Process branch rules if any branches are defined on this rule
+	if (isBranches) {
+		// Iterate over each branch key (e.g., "Actions", "Transformers")
+		for (const branchKey of branchesKeys) {
+			// Safely retrieve the array of sub-rules for this branch
+			const subRules = rule.branches[branchKey];
+
+			// For each sub-rule in the current branch
+			for (const subRule of subRules) {
+				// Create a new step object from the sub-rule definition
+				const subStep = newRuleStep(subRule);
+
+				// Ensure the step.branches array exists for this branch
+				step.branches[branchKey] = step.branches[branchKey] || [];
+
+				// Synchronize the newly created step with its source rule data
+				_client.syncStep(subStep, subRule);
+
+				// Add the synchronized sub-step into the branch array
+				step.branches[branchKey].push(subStep);
+			}
+		}
+	}
+
+	// Check if the current step is a ContentRule (actions or transformers)
+	const isContentRule = step.pluginType.toUpperCase() === "CONTENT";
+
+	if (isContentRule && (isRules || isTransformers)) {
+		// Change the component type to a switcher when rules/transformers apply
+		step.componentType = 'switch';
+
+		// Initialize an empty branches object to hold sub-flows
+		step.branches = {};
+
+		// Assign the existing sequence of actions into an "Actions" branch
+		step.branches["Actions"] = step.sequence || [];
+
+		// Assign any transformers into a "Transformers" branch
+		step.branches["Transformers"] = step.transformers || [];
+
+		// Remove the old flat sequence and transformers properties
+		delete step.sequence;
+		delete step.transformers;
+	}
+
+	// Return the modified step object, now with nested branches if applicable
+	return step;
+};
+
+/**
  * Sets the definition for the workflow and initializes the designer state.
  *
  * This function processes a given workflow definition by constructing a sequence of
  * steps from its stages, jobs, and rules. It recursively builds each step using the
- * `newStep` helper, synchronizes them with the client, and finally creates a new
+ * `newRuleStep` helper, synchronizes them with the client, and finally creates a new
  * definition state that is passed to the workflow designer.
  */
 const setDefinition = (definition) => {
@@ -469,176 +666,6 @@ const setDefinition = (definition) => {
 
 		// Return the original object if both conditions are met; otherwise, return an empty object.
 		return isBinaries && isDriver ? driverParameters : {};
-	};
-
-	/**
-	 * Retrieves a manifest from the cache based on the manifest name.
-	 *
-	 * This function iterates over the groups in the provided cache object and checks if the specified
-	 * manifest name exists in any group. If found, it returns the associated `manifest` property.
-	 */
-	const getManifest = (cache, manifestName) => {
-		// Iterate over each group in the cache by retrieving its keys.
-		for (const group of Object.keys(cache)) {
-			// Check if the manifest name exists in the current group.
-			if (manifestName in cache[group]) {
-				// Return the 'manifest' property from the matched manifest entry.
-				return cache[group][manifestName].manifest;
-			}
-		}
-	};
-
-	/**
-	 * Recursively creates a new step from a rule.
-	 *
-	 * This helper function retrieves the manifest for the rule's plugin, creates a new step
-	 * using the state machine factory, synchronizes it with the rule, and processes any nested
-	 * rules or branches.
-	 */
-	const newStep = (rule) => {
-		// Normalize extraction rules to use 'ExportData' as the plugin name if not specified.
-		if (rule["$type"].toUpperCase() === "EXTRACTION" && !rule.pluginName) {
-			rule.pluginName = 'ExportData'
-		}
-
-		// Retrieve the manifest for the rule's plugin from the cache.
-		const manifest = getManifest(_cache, rule.pluginName);
-
-		// Create a new step using the state machine factory and the retrieved manifest.
-		const step = StateMachineSteps.newG4Step(manifest, rule.pluginName);
-
-		// Copy the per-field registry so each property and parameter restores its own representation state.
-		const ruleBase64EncodedFields = rule?.capabilities?.base64EncodedFields;
-		const isBase64EncodedFieldsObject = Utilities.assertObject(ruleBase64EncodedFields)
-			&& !Array.isArray(ruleBase64EncodedFields);
-
-		if (isBase64EncodedFieldsObject) {
-			step.capabilities.base64EncodedFields = {
-				parameters: Array.isArray(ruleBase64EncodedFields.parameters)
-					? [...ruleBase64EncodedFields.parameters]
-					: [],
-				properties: Array.isArray(ruleBase64EncodedFields.properties)
-					? [...ruleBase64EncodedFields.properties]
-					: []
-			};
-		} else {
-			// Preserve the former all-fields contract until the editor migrates it from bridge metadata.
-			step.capabilities.isBase64Encoded = rule?.capabilities?.isBase64Encoded === true;
-		}
-
-		// Compose the step label: keep the plugin's current name behaviour (its manifest name, or an
-		// explicit displayName override), then append the recorder-attached element name when present
-		// so recorded actions read as "<plugin> — <element>" without losing the plugin's own naming.
-		const baseName = rule?.capabilities?.displayName || step.name;
-		const elementName = rule?.capabilities?.elementName;
-		const composedName = elementName ? `${baseName} — ${elementName}` : baseName;
-
-		step.name = step?.pluginName?.toUpperCase() === 'MISSINGPLUGIN'
-			? `Missing Plugin (${composedName})`
-			: composedName;
-
-		// Ensure that the rule has 'rules' and 'branches' properties.
-		rule.rules = rule.rules || [];
-		rule.branches = rule.branches || {};
-		rule.transformers = rule.transformers || [];
-
-		// Determine if the rule contains nested rules or branch entries.
-		const branchesKeys = Object.keys(rule.branches);
-		const isRules = rule.rules.length > 0;
-		const isTransformers = rule.transformers.length > 0;
-		const isBranches = branchesKeys.length > 0;
-
-		// Synchronize the current step with the rule configuration.
-		_client.syncStep(step, rule);
-
-		// If no nested rules or branches exist, return the current step.
-		if (!isRules && !isBranches && !isTransformers) {
-			return step;
-		}
-
-		// If the rule contains nested child rules, process them recursively
-		if (isRules) {
-			// Initialize an empty array to hold the sequence of sub-steps
-			step.sequence = [];
-
-			// Iterate over each child rule in the "rules" array
-			for (const subRule of rule.rules) {
-				// Create a new step object based on the sub-rule definition
-				const subStep = newStep(subRule);
-
-				// Synchronize the new sub-step with its original rule data
-				_client.syncStep(subStep, subRule);
-
-				// Add the synced sub-step to the sequence array
-				step.sequence.push(subStep);
-			}
-		}
-
-		// If there are transformer rules defined, process them recursively
-		if (isTransformers) {
-			// Initialize an empty array to hold the transformer sub-steps
-			step.transformers = [];
-
-			// Iterate over each transformer definition on the rule
-			for (const transformer of rule.transformers) {
-				// Create a new step object from this transformer definition
-				const subStep = newStep(transformer);
-
-				// Sync the new sub-step with its source transformer data
-				_client.syncStep(subStep, transformer);
-
-				// Add the synced sub-step into the step's transformers array
-				step.transformers.push(subStep);
-			}
-		}
-
-		// Process branch rules if any branches are defined on this rule
-		if (isBranches) {
-			// Iterate over each branch key (e.g., "Actions", "Transformers")
-			for (const branchKey of branchesKeys) {
-				// Safely retrieve the array of sub-rules for this branch
-				const subRules = rule.branches[branchKey];
-
-				// For each sub-rule in the current branch
-				for (const subRule of subRules) {
-					// Create a new step object from the sub-rule definition
-					const subStep = newStep(subRule);
-
-					// Ensure the step.branches array exists for this branch
-					step.branches[branchKey] = step.branches[branchKey] || [];
-
-					// Synchronize the newly created step with its source rule data
-					_client.syncStep(subStep, subRule);
-
-					// Add the synchronized sub-step into the branch array
-					step.branches[branchKey].push(subStep);
-				}
-			}
-		}
-
-		// Check if the current step is a ContentRule (actions or transformers)
-		const isContentRule = step.pluginType.toUpperCase() === "CONTENT";
-
-		if (isContentRule && (isRules || isTransformers)) {
-			// Change the component type to a switcher when rules/transformers apply
-			step.componentType = 'switch';
-
-			// Initialize an empty branches object to hold sub-flows
-			step.branches = {};
-
-			// Assign the existing sequence of actions into an "Actions" branch
-			step.branches["Actions"] = step.sequence || [];
-
-			// Assign any transformers into a "Transformers" branch
-			step.branches["Transformers"] = step.transformers || [];
-
-			// Remove the old flat sequence and transformers properties
-			delete step.sequence;
-			delete step.transformers;
-		}
-
-		// Return the modified step object, now with nested branches if applicable
-		return step;
 	};
 
 	/**
@@ -693,6 +720,7 @@ const setDefinition = (definition) => {
 		parallelStep.name = entry?.reference?.name || parallelStep.name;
 		parallelStep.description = entry?.reference?.description?.trim() || parallelStep.description?.trim();
 		parallelStep.id = Utilities.newUid();
+		parallelStep.capabilities = Utilities.getVendorOptions(entry?.capabilities) ?? {};
 
 		// Keep the lanes limit as a whole number; anything else means "run every lane at once".
 		parallelStep.parallel.maxParallel = StateMachineSteps.convertToMaxParallel(entry.maxParallel);
@@ -722,6 +750,7 @@ const setDefinition = (definition) => {
 		jobStep.name = job?.reference?.name || jobStep.name;
 		jobStep.description = job?.reference?.description || jobStep.description;
 		jobStep.id = Utilities.newUid();
+		jobStep.capabilities = Utilities.getVendorOptions(job?.capabilities) ?? {};
 		jobStep.properties.driverParameters = getDriverParameters(job.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
@@ -734,7 +763,7 @@ const setDefinition = (definition) => {
 
 		// Process each rule in the job by creating and appending a new step.
 		for (const rule of job.rules) {
-			const step = newStep(rule);
+			const step = newRuleStep(rule);
 			jobStep.sequence.push(step);
 		}
 
@@ -758,6 +787,7 @@ const setDefinition = (definition) => {
 		stageStep.name = stage?.reference?.name || stageStep.name;
 		stageStep.description = stage?.reference?.description?.trim() || stageStep.description?.trim();
 		stageStep.id = Utilities.newUid();
+		stageStep.capabilities = Utilities.getVendorOptions(stage?.capabilities) ?? {};
 		stageStep.properties.driverParameters = getDriverParameters(stage.driverParameters);
 
 		// The engine reads the background flag only on a lane, so it is kept only there.
@@ -789,6 +819,10 @@ const setDefinition = (definition) => {
 	// id, so the step editor would otherwise look up the selected step of the old definition and fail with
 	// "Cannot find step by id".
 	_designer.clearSelectedStep();
+
+	// Start the Undo history at the new definition, so Undo never brings back the automation that was open
+	// before it. This comes first, because the designer redraws its Undo button when the definition changes.
+	resetUndoHistory(newDefinitionState);
 
 	// Initialize the workflow designer with the new definition state.
 	_designer.state.setDefinition(newDefinitionState);

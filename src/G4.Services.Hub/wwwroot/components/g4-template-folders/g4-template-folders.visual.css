@@ -1,0 +1,77 @@
+/*
+ * G4 template folders visual language. The path bar looks like the designer's control bar; its last part,
+ * the open template, is plain text in the accent color, and the parts before it are links back. The open
+ * button is a small round control on the step. A read-only editor is dimmed slightly, so it reads as a
+ * view and not as a form.
+ */
+.g4-template-folders__path {
+    background: var(--g4-template-folders-path-background);
+    border: var(--g4-template-folders-path-border);
+    border-radius: var(--g4-template-folders-path-border-radius);
+    box-shadow: var(--g4-template-folders-path-shadow);
+    color: var(--g4-template-folders-path-foreground);
+    font-family: var(--g4-template-folders-path-font-family);
+    user-select: none;
+}
+
+.g4-template-folders__path-item {
+    background: none;
+    border: 0;
+    color: var(--g4-template-folders-path-foreground);
+    font-family: var(--g4-template-folders-path-font-family);
+}
+
+button.g4-template-folders__path-item {
+    cursor: pointer;
+}
+
+button.g4-template-folders__path-item:is(:focus-visible, :hover) {
+    color: var(--g4-template-folders-path-hover-color);
+    outline: none;
+    text-decoration: underline;
+}
+
+.g4-template-folders__path-item--current {
+    color: var(--g4-template-folders-path-current-color);
+    font-weight: 700;
+}
+
+.g4-template-folders__path-separator {
+    opacity: var(--g4-template-folders-path-quiet-opacity);
+}
+
+.g4-template-folders__path-tag {
+    border: var(--g4-template-folders-path-border);
+    border-radius: var(--g4-template-folders-path-border-radius);
+    opacity: var(--g4-template-folders-path-quiet-opacity);
+}
+
+.g4-template-folders__button {
+    cursor: pointer;
+}
+
+.g4-template-folders__button-background {
+    fill: var(--g4-template-folders-button-background);
+    stroke: var(--g4-template-folders-button-border-color);
+    stroke-width: 1;
+}
+
+.g4-template-folders__button-icon path {
+    fill: var(--g4-template-folders-button-foreground);
+}
+
+.g4-template-folders__button:hover .g4-template-folders__button-icon path {
+    fill: var(--g4-template-folders-button-border-color);
+}
+
+.g4-template-folders__editor {
+    opacity: var(--g4-template-folders-locked-opacity);
+}
+
+.g4-template-folders__notice {
+    background: var(--g4-template-folders-notice-background);
+    border-radius: var(--g4-template-folders-notice-border-radius);
+    box-shadow: var(--g4-template-folders-notice-shadow);
+    color: var(--g4-template-folders-notice-foreground);
+    font: var(--g4-template-folders-notice-font);
+}

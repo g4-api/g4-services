@@ -1,0 +1,5 @@
+/*
+ * G4 interrupting steps layout. The plugin changes no size and no position: the designer places every
+ * step, and a step the flow does not reach keeps its place. The file exists so the three-file split of
+ * the designer plugins stays the same for every plugin.
+ */

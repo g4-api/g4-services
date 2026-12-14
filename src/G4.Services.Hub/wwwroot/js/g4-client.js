@@ -182,6 +182,9 @@ class G4Client {
         // The URL endpoint to fetch SVG assets.
 		this.svgsUrl = `${this.baseUrl}/integration/svgs`;
 
+		// The URL endpoint to fetch the manifest of one template, by its key.
+		this.templatesUrl = `${this.baseUrl}/templates`;
+
 		// An in-memory cache to store fetched manifests.
 		this.manifests = {};
 	}
@@ -487,7 +490,8 @@ class G4Client {
 		const getRuleCapabilities = (currentStep) => {
 			// Start with the display contract required by every serialized rule.
 			const capabilities = {
-				"displayName": currentStep.name
+				"displayName": currentStep.name,
+				...Utilities.getVendorOptions(currentStep.capabilities)
 			};
 			const base64EncodedFields = currentStep.capabilities?.base64EncodedFields;
 			const isBase64EncodedFieldsObject = Utilities.assertObject(base64EncodedFields)
@@ -535,8 +539,11 @@ class G4Client {
 		 * @remarks This helper is compute-only so model-specific selection stays out of rule mutation.
 		 */
 		const getRuleChildren = (currentStep, model) => {
+			// A template step owns no rules: the steps under it are the template's own, shown while the
+			// designer has the template open, and never part of the automation.
+			const isTemplate = Utilities.testTemplateSource(currentStep);
 			const children = {
-				rules: currentStep.sequence || [],
+				rules: isTemplate ? [] : currentStep.sequence || [],
 				transformers: []
 			};
 
@@ -905,6 +912,37 @@ class G4Client {
 	}
 
 	/**
+	 * Retrieves the manifest of one template from the Hub, as it is now.
+	 *
+	 * The manifest holds the template's rules, which the designer shows when the user opens the template.
+	 * It is read on every call and never cached, so the designer always shows the template the Hub runs.
+	 *
+	 * @async
+	 * @function getTemplate
+	 *
+	 * @param    {string} key - The template's key: the plugin name of the step that uses it.
+	 *
+	 * @returns  {Promise<Object|null>} - The template's manifest; null when the Hub has no template by that key.
+	 *
+	 * @throws   {Error} - Throws an error when the Hub cannot be reached or answers with any other failure.
+	 */
+	async getTemplate(key) {
+		// Ask for a fresh copy; the key is a plugin name, so it is escaped for the address.
+		const response = await fetch(`${this.templatesUrl}/${encodeURIComponent(key)}`, { cache: 'no-store' });
+
+		// The Hub answers "not found" for a key that is not a template (removed, or filtered out).
+		if (response.status === 404) {
+			return null;
+		}
+
+		if (!response.ok) {
+			throw new Error(`Network response was not ok: ${response.statusText}`);
+		}
+
+		return response.json();
+	}
+
+	/**
 	 * Invokes the G4 Automation Sequence by sending a POST request with the provided definition.
 	 *
 	 * This asynchronous function sends a JSON payload to a predefined automation URL using the Fetch API.
@@ -1177,6 +1215,9 @@ class G4Client {
 					name: step.name,
 				},
 
+				// The container's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(step.capabilities),
+
 				// The most lanes that run at once; zero runs all of them.
 				maxParallel: StateMachineSteps.convertToMaxParallel(step.parallel?.maxParallel),
 
@@ -1209,6 +1250,9 @@ class G4Client {
 					id: job.id,
 					name: job.name,
 				},
+
+				// The job's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(job.capabilities),
 
 				// Whether the job is a background lane of its Parallel container.
 				background: getBackground(job, isLane),
@@ -1250,6 +1294,9 @@ class G4Client {
 					id: stage.id,
 					name: stage.name,
 				},
+
+				// The stage's vendor options (if any), such as the designer's disabled flag.
+				capabilities: Utilities.getVendorOptions(stage.capabilities),
 
 				// Whether the stage is a background lane of its Parallel container.
 				background: getBackground(stage, isLane),

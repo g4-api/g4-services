@@ -2,6 +2,51 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- The designer can disable any step: an action, a region, a Job, a Stage or a Parallel container. Right-click the step
+  and choose **Disable**. A disabled step is dimmed, carries a badge, stays in the saved automation, and is left out of
+  the runs the designer starts. A disabled region switches off everything inside it. A run with nothing left is refused.
+- The designer can copy and paste a step with everything inside it, from the right-click menu or with `Ctrl+C` and
+  `Ctrl+V`. **Paste inside** makes the copy the first step of a Job, a loop or any other region and pushes the others
+  down; **Paste after** puts it after the step. The copy is kept on the system clipboard, so it can be pasted in another
+  tab or in VS Code.
+- The designer can duplicate a step with everything inside it, from the right-click menu or with `Ctrl+D`.
+- The right-click menu of the designer has a new look: the step's name and kind, a bar of icon buttons, and shortcuts.
+  It stays inside the window and works with the arrow keys, `Enter` and `Esc`.
+- The designer can show what is inside a template. A template step has a round button; the button, **Open template** in
+  the right-click menu, or `Enter` on the selected step opens it, and the canvas shows the template's steps as the Hub
+  has them now. A template inside a template opens the same way. A path bar over the canvas leads back, and `Esc` goes up
+  one level. The view is read-only; a step can be copied out and pasted into the automation.
+- A step whose plugin is a template carries `"source": "template"` in its `sqd:options` block. The designer writes it
+  when it creates or loads the step, so an automation with a template step is saved with it from then on.
+- The designer shows where a flow ends early. A step whose plugin ends the flow, such as **Stop Flow**, **Stop
+  Automation** or **Close Browser**, is drawn without a line out of it, and the steps after it in the same Job are
+  drawn apart from the flow and dimmed. The next Job or Stage stays connected. Steps can still be dropped after such a
+  step. A plugin is marked with `interrupt: true` in its manifest, under `context.integration.sequentialWorkflow`.
+- The **Stop Automation** action is available in the designer, with the G4 plugins that provide it.
+- `capabilities` follows the W3C style. Rules, jobs, stages and Parallel entries keep any `<vendor>:options` block when
+  the designer opens and saves an automation; `sqd:options` is the designer's own. See
+  [Automation API](rest-api/automation.md).
+
+### Changed
+
+- The Hub uses `G4.Api` 2026.12.14.83, the engine packages 2026.12.14.115 and the G4 plugins packages 2026.12.14.186.
+
+### Fixed
+
+- **Stop** stops the whole automation. Before, a run with more than one Job could go on after Stop: a Job or a Stage
+  with its own driver still ran, the data rows that waited for their turn still started, and the designer was told
+  "stopped" while the run continued. Now every run of the automation stops, with all its data rows, stages, jobs and
+  Parallel lanes, and the designer is answered when the run has ended. `GET /api/v4/g4/automation/stop/{automationId}`
+  and the `g4.StopFlowInvocation` tool stop the same way and return when the run has ended.
+- A Stop request no longer answers "stopped" to the other designers that are running an automation at the same time.
+- Undo in the designer no longer brings back the automation that was open before the current one. The first Undo after
+  loading an automation and editing it now takes back only the edit.
+- The items of the designer's right-click menu no longer move when the pointer is over them.
+
 ## 2026.12.04.95
 
 ### Added
