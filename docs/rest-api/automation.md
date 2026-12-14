@@ -33,8 +33,8 @@ block.
 | `sqd:options.source` | Designer | `template` marks a rule whose plugin is a template, so the designer offers to open it; rules only |
 | `<vendor>:options` | The vendor | Any other block; the designer keeps it unchanged when it opens and saves the automation |
 
-> **Important:** The engine does not read `sqd:options`. The designer removes disabled entries before it starts a run.
-> Every other caller, such as this API, a bot or G4 Studio Test Wright, runs them.
+> **Important:** The engine does not read `sqd:options`. The designer and G4 Studio Test Wright remove disabled
+> entries before they start a run. Every other caller, such as this API or a bot, runs them.
 
 The designer writes `sqd:options.source` itself, from the manifest of the rule's plugin, every time it creates or loads
 the rule. A value written by hand is replaced, and a rule that carries the mark never holds the template's own rules.

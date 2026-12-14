@@ -1,6 +1,7 @@
 /**
- * Dependency-free `node --test` suite for the disabled steps, the copy and paste, the template folders, and the
- * context menu designer plugins, and for the `<vendor>:options` capabilities contract they rely on.
+ * Dependency-free `node --test` suite for the disabled steps, the copy and paste, the template folders, the
+ * interrupting steps, and the context menu designer plugins, and for the `<vendor>:options` capabilities contract
+ * they rely on.
  *
  * The Hub serves these files as plain browser scripts. Instead of changing their module format, this suite runs them
  * in one `node:vm` context in the order the canvas page loads them, with small stand-ins for the page, the designer
@@ -29,6 +30,7 @@ const SCRIPT_PATHS = [
     'components/g4-disabled-steps/g4-disabled-steps.js',
     'components/g4-copy-paste/g4-copy-paste.js',
     'components/g4-template-folders/g4-template-folders.js',
+    'components/g4-interrupting-steps/g4-interrupting-steps.js',
     'components/g4-context-menu/g4-context-menu.js',
     'js/state-machine.js'
 ];
@@ -570,6 +572,85 @@ describe('Template folders plugin', () => {
     });
 });
 
+describe('Interrupting steps plugin', () => {
+    it('draws no line out of a step whose manifest interrupts, and marks the step', () => {
+        const { wrapFlowStepView } = startPage();
+        const stop = newStep('Stop', { componentType: 'task', context: { interrupt: true }, pluginName: 'StopFlow' });
+        const { classNames, output, view } = wrapFlowStepView(stop, true);
+
+        assert.equal(view.hasOutput, false);
+        assert.equal(output.isRemoved, true);
+        assert.deepEqual(classNames, ['g4-interrupting-steps--interrupting']);
+    });
+
+    it('leaves a step alone when its manifest does not interrupt, or has another value', () => {
+        const { wrapFlowStepView } = startPage();
+        const contexts = [undefined, {}, { interrupt: false }, { interrupt: 'true' }];
+
+        for (const context of contexts) {
+            const step = newStep('Click', { componentType: 'task', context, pluginName: 'InvokeClick' });
+            const { classNames, output, view } = wrapFlowStepView(step, true);
+
+            assert.equal(view.hasOutput, true);
+            assert.equal(output.isRemoved, false);
+            assert.deepEqual(classNames, []);
+        }
+    });
+
+    it('dims a step no line reaches, and draws no line out of it either', () => {
+        const { wrapFlowStepView } = startPage();
+        const step = newStep('After', { componentType: 'task', pluginName: 'InvokeClick' });
+        const { classNames, output, view } = wrapFlowStepView(step, false);
+
+        assert.equal(view.hasOutput, false);
+        assert.equal(output.isRemoved, true);
+        assert.deepEqual(classNames, ['g4-interrupting-steps--unreachable']);
+    });
+
+    it('keeps a Stage, a Job and a Parallel container connected, whatever their steps do', () => {
+        const { wrapFlowStepView } = startPage();
+        const regions = [
+            newStep('Stage', { pluginName: 'G4™ Stage' }),
+            newStep('Job', { pluginName: 'G4™ Job' }),
+            newStep('Parallel', { pluginName: 'G4™ Parallel', type: 'parallel' })
+        ];
+
+        for (const region of regions) {
+            const { classNames, view } = wrapFlowStepView(region, true, false);
+
+            assert.equal(view.hasOutput, true);
+            assert.deepEqual(classNames, []);
+        }
+    });
+
+    it('lets the flow pass a disabled step, even when the step would interrupt', () => {
+        const { wrapFlowStepView } = startPage();
+        const stop = newStep('Stop', {
+            capabilities: DISABLED_CAPABILITIES,
+            componentType: 'task',
+            context: { interrupt: true },
+            pluginName: 'StopFlow'
+        });
+        const loop = newStep('Loop', { capabilities: DISABLED_CAPABILITIES, pluginName: 'InvokeForLoop' });
+        const stopResult = wrapFlowStepView(stop, true);
+        const loopResult = wrapFlowStepView(loop, true, false);
+
+        assert.equal(stopResult.view.hasOutput, true);
+        assert.equal(stopResult.output.isRemoved, false);
+        assert.deepEqual(stopResult.classNames, []);
+        assert.equal(loopResult.view.hasOutput, true);
+    });
+
+    it('keeps the open button of a template step, which the wrapper before it draws', () => {
+        const { addTemplateStep, wrapFlowStepView } = startPage();
+        const template = addTemplateStep('Login', [newRule('InvokeClick')]);
+        const { view } = wrapFlowStepView(template, true);
+
+        assert.equal(view.hasOutput, true);
+        assert.equal(view.g.children.length, 1);
+    });
+});
+
 describe('Context menu plugin', () => {
     it('arranges the items as a header, a bar, the paste places, and the rest', () => {
         const { definition, openMenu } = startPage();
@@ -932,6 +1013,22 @@ function startPage(configuration = {}) {
         wrapStepView: (step) => viewWrapper.wrap(
             { g: new FakeElement(), height: 40, resolveClick: () => true, width: 120 },
             { parentSequence: getParentSequence(step.id), step }),
+        wrapFlowStepView: (step, isInputConnected, hasOutput = true) => {
+            // Stand in for the line the designer draws out of a step, and keep the classes the wrapper adds.
+            const output = { isRemoved: false, remove: () => { output.isRemoved = true; } };
+            const classNames = [];
+            const group = Object.assign(new FakeElement(), { querySelector: () => output });
+
+            group.classList.add = (name) => classNames.push(name);
+
+            // A step a test made on its own sits in no sequence of the canvas.
+            const parentSequence = getStepPath(step.id) ? getParentSequence(step.id) : [];
+            const view = viewWrapper.wrap(
+                { g: group, hasOutput, height: 40, resolveClick: () => true, width: 120 },
+                { isInputConnected, parentSequence, step });
+
+            return { classNames, output, view };
+        },
         pressPaste: (steps) => {
             const text = JSON.stringify({ g4ClipboardType: 'sqd-steps', steps });
 
