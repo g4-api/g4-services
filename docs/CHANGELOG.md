@@ -2,6 +2,16 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- A recording turns the assertion and wait steps of the Chromium recorder into `Assert` and `WaitFlow` actions, as it
+  does for the UIA recorder. A step inside a shadow root targets its shadow path, and the step carries the element
+  name, the DOM context and the locator candidates of a Chromium action.
+- The `options` of a recorder in a recording start request also reach a Chromium recorder, which now serves the
+  overlay options.
+
 ## 2026.12.14.96
 
 ### Added

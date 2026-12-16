@@ -302,6 +302,13 @@ namespace G4.Services.Domain.V4.Recordings
         // Unknown event names pass through as element actions, so new extension plugins keep their locator unchanged.
         private static JsonObject NewChromiumRule(JsonObject model)
         {
+            // An assertion or a wait added through the recorder's in-page builder is told apart by its type, because
+            // the recorder names the event freely; it has its own argument contract.
+            if (TestStepEvent(model))
+            {
+                return NewChromiumStepRule(model);
+            }
+
             // Resolve the plugin, base rule, and locator once so every event family reads the same normalized values.
             var plugin = GetText(value: model["event"]);
             var rule = NewRule(plugin, model);
@@ -371,6 +378,23 @@ namespace G4.Services.Domain.V4.Recordings
 
             // A drag and drop also carries the candidates of its drop element, for the same reason.
             SetTargetCandidates(rule, model);
+            return rule;
+        }
+
+        // Maps an assertion or a wait recorded by the Chromium recorder to a G4 rule. The step itself is built like a
+        // UIA step; the Chromium parts are then added as for every Chromium element rule: a target inside a shadow
+        // root is addressed by its shadow path, the element name is read from the target-first chain, and the DOM
+        // context and the ranked locator candidates travel in the rule capabilities, so a client can heal the locator
+        // of a step as it heals the locator of a click.
+        private static JsonObject NewChromiumStepRule(JsonObject model)
+        {
+            // Build the plugin, the argument and the element target the same way for every recorder.
+            var rule = NewStepRule(model, targetFirst: true);
+
+            // Add what only a Chromium chain carries, in the order NewChromiumRule applies it.
+            SetShadowLocator(rule, model);
+            SetDomContext(rule, model);
+            SetLocatorCandidates(rule, model);
             return rule;
         }
 
@@ -775,8 +799,12 @@ namespace G4.Services.Domain.V4.Recordings
         // flow's search timeout. The rule targets the element in every capture mode, Coordinate included, because a
         // step reads an element and has no screen-point form. --Expected is written as plain text: a value that holds
         // whitespace followed by "--" breaks the argument until the plugins accept a Base64 expected value
-        // (g4-api/g4-plugins#146).
-        private static JsonObject NewStepRule(JsonObject model)
+        // (g4-api/g4-plugins#146). This overload serves UIA chains, which run root first.
+        private static JsonObject NewStepRule(JsonObject model) => NewStepRule(model, targetFirst: false);
+
+        // Builds the step rule for a chain in either orientation: targetFirst is true for a Chromium chain, whose
+        // path starts at the target, and false for a UIA chain, whose path starts at the root.
+        private static JsonObject NewStepRule(JsonObject model, bool targetFirst)
         {
             // Read the step fields; a missing or non-text field reads as absent.
             var value = model["value"];
@@ -826,8 +854,8 @@ namespace G4.Services.Domain.V4.Recordings
                 rule["onAttribute"] = attribute;
             }
 
-            // UIA paths run root-first, so the element name search starts from the far end.
-            SetElementName(rule, model, targetFirst: false);
+            // Read the element name from the end of the path that holds the target.
+            SetElementName(rule, model, targetFirst);
             return rule;
         }
 

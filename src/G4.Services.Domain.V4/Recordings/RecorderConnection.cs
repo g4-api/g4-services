@@ -387,7 +387,7 @@ namespace G4.Services.Domain.V4.Recordings
         }
 
         // Sends the overlay options to the recorder when the request carries them. A recorder without the
-        // SetRecorderOptions method (Chromium, Android, SAP, or an older UIA recorder) keeps its own configuration, so
+        // SetRecorderOptions method (Android, SAP, or an older UIA or Chromium recorder) keeps its own configuration, so
         // a missing method is not an error; a value the recorder rejects, such as an unknown target, is thrown to the
         // caller, which records it on this connection.
         private async Task SetOptionsAsync(CancellationToken cancellationToken)
