@@ -265,6 +265,133 @@ namespace G4.Services.UnitTests.Recordings
             Assert.AreEqual(expected, actual: rule["argument"].GetValue<string>());
         }
 
+        [TestMethod(DisplayName = "Verify a Chromium assertion becomes an Assert rule on its element, with the " +
+            "element name read from the target-first chain.")]
+        public void ChromiumAssertionRuleTest()
+        {
+            // Arrange: an assertion on a status text as the Chromium recorder sends it, target first in the path.
+            var value = new JsonObject
+            {
+                ["condition"] = "ElementText",
+                ["operator"] = "Equal",
+                ["expected"] = "Loaded",
+                ["actual"] = "Loaded"
+            };
+            var assertion = NewChromiumStepEvent(eventName: "Assert", type: "Assertion", value);
+            assertion["chain"]["path"].AsArray().Add(item: new JsonObject { ["name"] = "page" });
+
+            // Act: convert the capture.
+            var rule = NewChromiumRules(events: [assertion])[0];
+
+            // Assert: the plugin is the event name and the argument carries the condition parts, not the actual value.
+            var expected = "{{$ --Condition:ElementText --Operator:Equal --Expected:Loaded}}";
+            Assert.AreEqual(expected: "Assert", actual: rule["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: expected, actual: rule["argument"].GetValue<string>());
+            Assert.AreEqual(expected: "//target", actual: rule["onElement"].GetValue<string>());
+
+            // Assert: the name comes from the first path node, which is the target of a Chromium chain.
+            Assert.AreEqual(expected: "target", actual: rule["capabilities"]["elementName"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify a Chromium assertion on an attribute names the attribute, and a state " +
+            "condition carries the condition alone.")]
+        public void ChromiumAssertionPartsTest()
+        {
+            // Arrange: one assertion reads an attribute, the other a state that takes no operator or expected value.
+            var attributeValue = new JsonObject
+            {
+                ["condition"] = "ElementAttribute",
+                ["operator"] = "Match",
+                ["expected"] = "^https",
+                ["attribute"] = "href"
+            };
+            var attribute = NewChromiumStepEvent(eventName: "Assert", type: "Assertion", value: attributeValue);
+            var stateValue = new JsonObject { ["condition"] = "ElementVisible", ["actual"] = "true" };
+            var state = NewChromiumStepEvent(eventName: "Assert", type: "Assertion", value: stateValue);
+
+            // Act: convert the capture.
+            var rules = NewChromiumRules(events: [attribute, state]);
+
+            // Assert: the attribute travels in onAttribute and the state rule has the condition only.
+            var expected = "{{$ --Condition:ElementAttribute --Operator:Match --Expected:^https}}";
+            Assert.AreEqual(expected: expected, actual: rules[0]["argument"].GetValue<string>());
+            Assert.AreEqual(expected: "href", actual: rules[0]["onAttribute"].GetValue<string>());
+            Assert.AreEqual(expected: "{{$ --Condition:ElementVisible}}", actual: rules[1]["argument"].GetValue<string>());
+            Assert.IsFalse(condition: rules[1].AsObject().ContainsKey(propertyName: "onAttribute"));
+        }
+
+        [TestMethod(DisplayName = "Verify a Chromium wait becomes a WaitFlow rule with its timeout, and a step " +
+            "without an event name gets the plugin of its type.")]
+        public void ChromiumWaitRuleTest()
+        {
+            // Arrange: a wait for a busy indicator to leave, and an unnamed assertion from a recorder file without names.
+            var waitValue = new JsonObject { ["condition"] = "ElementNotExists", ["timeoutMilliseconds"] = 30000 };
+            var wait = NewChromiumStepEvent(eventName: "WaitFlow", type: "Wait", value: waitValue);
+            var unnamedValue = new JsonObject { ["condition"] = "ElementExists" };
+            var unnamed = NewChromiumStepEvent(eventName: "Check", type: "Assertion", value: unnamedValue);
+
+            // Act: convert the capture.
+            var rules = NewChromiumRules(events: [wait, unnamed]);
+
+            // Assert: the wait adds its timeout last, and the freely named assertion keeps the recorder's name.
+            var expected = "{{$ --Condition:ElementNotExists --Timeout:30000}}";
+            Assert.AreEqual(expected: "WaitFlow", actual: rules[0]["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: expected, actual: rules[0]["argument"].GetValue<string>());
+            Assert.AreEqual(expected: "Check", actual: rules[1]["pluginName"].GetValue<string>());
+            Assert.AreEqual(expected: "{{$ --Condition:ElementExists}}", actual: rules[1]["argument"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify a Chromium step inside a shadow root uses the shadow path and carries the " +
+            "DOM context and the locator candidates in its capabilities.")]
+        public void ChromiumStepCapabilitiesTest()
+        {
+            // Arrange: an assertion whose trigger node ranks a shadow-path candidate and carries a DOM context.
+            var value = new JsonObject { ["condition"] = "ElementText", ["operator"] = "Equal", ["expected"] = "Save" };
+            var assertion = NewChromiumStepEvent(eventName: "Assert", type: "Assertion", value);
+            var properties = NewLocatorProperties();
+            properties["locators"].AsArray().Add(item: NewShadowLocator(value: ShadowPathLocator, verdict: "Unique"));
+            properties["domContext"] = "PGEvPg==";
+            properties["domContextLength"] = 4;
+            assertion["chain"]["locator"] = ShadowHostLocator;
+            assertion["chain"]["path"][0]["isTriggerElement"] = true;
+            assertion["chain"]["path"][0]["properties"] = properties;
+
+            // Act: convert the capture and read the capabilities of the step rule.
+            var rule = NewChromiumRules(events: [assertion])[0];
+            var capabilities = rule["capabilities"];
+
+            // Assert: the step addresses the real target and keeps its condition argument.
+            Assert.AreEqual(expected: ShadowPathLocator, actual: rule["onElement"].GetValue<string>());
+            Assert.AreEqual(expected: "CssSelector", actual: rule["locator"].GetValue<string>());
+            Assert.AreEqual(
+                expected: "{{$ --Condition:ElementText --Operator:Equal --Expected:Save}}",
+                actual: rule["argument"].GetValue<string>());
+
+            // Assert: a client finds the same healing data on a step as on a click.
+            Assert.AreEqual(expected: "PGEvPg==", actual: capabilities["domContext"].GetValue<string>());
+            Assert.HasCount(expected: 3, collection: capabilities["locators"].AsArray());
+            Assert.AreEqual(expected: "Strong", actual: capabilities["locatorStrength"].GetValue<string>());
+        }
+
+        [TestMethod(DisplayName = "Verify a Chromium step keeps its place between the actions around it.")]
+        public void ChromiumStepOrderTest()
+        {
+            // Arrange: typed text, an assertion on the result, then a click, in recording order.
+            var text = NewEvent(eventName: "SendKeys", timestamp: 1, value: new JsonObject { ["text"] = "g4" });
+            var value = new JsonObject { ["condition"] = "ElementExists" };
+            var assertion = NewChromiumStepEvent(eventName: "Assert", type: "Assertion", value);
+            assertion["timestamp"] = 2;
+            var click = NewEvent(eventName: "InvokeClick", timestamp: 3, value: new JsonObject());
+
+            // Act: convert the capture.
+            var rules = NewChromiumRules(events: [text, assertion, click]);
+
+            // Assert: the three rules keep the recorded order.
+            string[] expected = ["SendKeys", "Assert", "InvokeClick"];
+            var actual = rules.Select(selector: rule => rule["pluginName"].GetValue<string>()).ToArray();
+            CollectionAssert.AreEqual(expected: expected, actual: actual);
+        }
+
         [TestMethod(DisplayName = "Verify Chromium element rules carry the trigger node DOM context into their capabilities.")]
         public void ChromiumDomContextTest()
         {
@@ -1488,6 +1615,16 @@ namespace G4.Services.UnitTests.Recordings
                 captures: [new RecorderCapture(Options: options, Events: events)]);
             var rules = automation["stages"][0]["jobs"][0]["rules"].AsArray();
             return [.. rules.Where(predicate: rule => rule["pluginName"].GetValue<string>() != "CloseBrowser")];
+        }
+
+        // Creates one assertion or wait as the Chromium recorder broadcasts it: the given step type and event name on
+        // the shared target-first chain.
+        private static JsonObject NewChromiumStepEvent(string eventName, string type, JsonObject value)
+        {
+            // Arrange: reuse the shared event shape and change only what tells a step apart from an action.
+            var stepEvent = NewEvent(eventName, timestamp: 1, value);
+            stepEvent["type"] = type;
+            return stepEvent;
         }
 
         // Creates one Chromium drag and drop as the recorder sends it: the dragged element in the shared chain, the
