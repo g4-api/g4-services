@@ -127,8 +127,8 @@ namespace G4.Services.Domain.V4.Recordings
         /// the recorder's own configuration.
         /// </summary>
         /// <remarks>
-        /// The Hub forwards the object unchanged through the recorder's <c>SetRecorderOptions</c> hub method, so the
-        /// recorder owns the contract, for example <c>{ "target": "Hover", "frame": { "enabled": true },
+        /// The Hub forwards the object unchanged through the recorder's <c>SetRecorderOptions</c> hub method, which
+        /// the UIA and the Chromium recorder serve, so the recorder owns the contract, for example <c>{ "target": "Hover", "frame": { "enabled": true },
         /// "assertions": { "enabled": true, "waitMilliseconds": 1500 },
         /// "waits": { "enabled": true, "timeoutMilliseconds": 10000 } }</c>. A recorder without the method ignores it.
         /// For a SAP recorder the object carries the recorder's start values instead, for example
