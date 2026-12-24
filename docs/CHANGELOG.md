@@ -2,6 +2,17 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- A recipe for running a Windows flow on the `Xpath3` engine of the UIA driver server. See
+  [Run a Windows flow on the Xpath3 engine](recipes.md#run-a-windows-flow-on-the-xpath3-engine).
+
+### Changed
+
+- The Hub uses `G4.Plugins.Common` and `G4.Plugins.Ui` version `2026.12.24.187`. The plugins behave as before.
+
 ## 2026.12.16.97
 
 ### Added
