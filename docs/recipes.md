@@ -16,6 +16,7 @@ Short, step-by-step jobs for the G4 Hub. Each recipe lists the steps, a check th
 | 8 | [Start a Worker on another machine](#start-a-worker-on-another-machine) |
 | 9 | [Watch a run live with SignalR](#watch-a-run-live-with-signalr) |
 | 10 | [Use OpenAI for ResolveLocator](#use-openai-for-resolvelocator) |
+| 11 | [Run a Windows flow on the Xpath3 engine](#run-a-windows-flow-on-the-xpath3-engine) |
 
 ## Recipes
 
@@ -285,10 +286,46 @@ The key travels in the tool arguments, so the agent and your MCP client logs can
 
 Related: [Resolve a locator](mcp/07-resolve-a-locator.md).
 
+### Run a Windows flow on the Xpath3 engine
+
+The UIA driver server has two XPath engines. `Legacy` is the default and is deprecated. `Xpath3` reads full XPath 3.1 and becomes the default in the next release of the driver server. Run a flow on `Xpath3` to test its locators before that.
+
+Steps:
+
+1. Use UIA driver server `2026.12.24.49` or later. Earlier versions ignore the option.
+2. Add `xpathEngine` to the `uia:options` of the automation.
+
+   ```json
+   {
+       "driverParameters": {
+           "driver": "UiaDriver",
+           "driverBinaries": "http://localhost:5555/wd/hub",
+           "capabilities": {
+               "alwaysMatch": {
+                   "browserName": "Uia",
+                   "uia:options": {
+                       "app": "notepad.exe",
+                       "xpathEngine": "Xpath3"
+                   }
+               }
+           }
+       }
+   }
+   ```
+
+3. Run the automation as usual.
+
+Verify: a locator that only `Xpath3` reads, such as `(//Button)[1]`, finds its element. The same locator fails on `Legacy`.
+
+If it fails: `invalid argument: The XPath engine 'NAME' is not supported` means the option holds another value than `Legacy` or `Xpath3`. A rule that passed on `Legacy` and fails on `Xpath3` uses one of the locators the two engines read differently.
+
+Related: [XPath engines](../../uia-driver-server/docs/locators.md#xpath-engines), [Choose the XPath engine](../../uia-driver-server/docs/uia-options.md#choose-the-xpath-engine), [Deprecation notice](https://github.com/g4-api/uia-driver-server/issues/79).
+
 ## Where the facts come from
 
 | Fact | Source |
 | --- | --- |
+| `xpathEngine` option and engine names | `uia-driver-server\src\Uia.DriverServer.Domain\SessionsRepository.cs:193-207` |
 | Image `g4api/g4-hub`, grid settings | `.github\workflows\release-pipline.yml` |
 | Volume path `/app/data` | `docker\G4.Services.Hub.Dockerfile` |
 | Compose services and `HUB_URI` | [Scale out](scale-out.md#run-everything-with-docker-compose) (compose text is on that page) |
