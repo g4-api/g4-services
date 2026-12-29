@@ -39,7 +39,7 @@ Two quick checks prove the Hub is alive: the ping route and the Swagger page.
 | Fact | Source |
 | --- | --- |
 | Route `/api/v4/g4/[controller]` with a GET action | `src\G4.Services.Hub\Controllers\PingController.cs:11-15` |
-| Readiness probe uses the ping route | `.github\workflows\release-pipline.yml` (step "Verify Service Readiness") |
+| Readiness probe uses the ping route | `.github\workflows\release-pipeline.yml` (step "Verify Service Readiness") |
 | Swagger UI prefix `swagger` | `src\G4.Services.Hub\Program.cs:185-192` (`UseSwaggerUI`, `RoutePrefix = "swagger"`) |
 
 Next: [Module 6: Logging](06-logging.md)
