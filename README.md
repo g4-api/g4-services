@@ -1,6 +1,6 @@
 # G4™ Hub API
 
-[![Build, Test & Release G4™ API](https://github.com/g4-api/g4-services/actions/workflows/release-pipline.yml/badge.svg)](https://github.com/g4-api/g4-services/actions/workflows/release-pipline.yml)
+[![Build, Test & Release G4™ API](https://github.com/g4-api/g4-services/actions/workflows/release-pipeline.yml/badge.svg)](https://github.com/g4-api/g4-services/actions/workflows/release-pipeline.yml)
 ![Docker Image Version](https://img.shields.io/docker/v/g4api/g4-hub?style=flat&logo=docker&logoColor=959da5&label=Docker%20Version&labelColor=24292f)
 
 The **G4 Hub API** provides a comprehensive interface for managing templates, environments, integration metadata, and automation workflows within the G4™ Engine. This repository contains the source code and configuration necessary to deploy and interact with the API service.
@@ -328,7 +328,7 @@ dotnet test src/G4.Services.UnitTests/G4.Services.UnitTests.csproj
 node --test "src/G4.Services.Hub/test/*.test.js"
 ```
 
-A push to `main` runs the release workflow in `.github/workflows/release-pipline.yml`.
+A push to `main` runs the release workflow in `.github/workflows/release-pipeline.yml`.
 It builds the Hub Docker image and runs the Postman collection in `postman/G4.Services.json` with Newman against it.
 It does not run the unit tests or the designer tests, so run them before you merge.
 When the collection passes, it publishes the Docker images and the standalone Hub, and creates the GitHub release.
