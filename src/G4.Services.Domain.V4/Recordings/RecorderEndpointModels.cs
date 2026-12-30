@@ -56,6 +56,11 @@ namespace G4.Services.Domain.V4.Recordings
         public const string Sap = "sap";
 
         /// <summary>
+        /// Names the Swing recorder family, which records one Java application through its agent.
+        /// </summary>
+        public const string Swing = "swing";
+
+        /// <summary>
         /// The UI Automation recorder; the Hub runs its recordings and returns a finished flow.
         /// </summary>
         public const string Uia = "uia";

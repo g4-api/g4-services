@@ -2,6 +2,14 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Recordings accept the Swing recorder (`SwingDriver`, port 9959). The Hub starts it with the `swing:options` of the
+  driver parameters and builds a flow with the Swing actions, which replays on the Swing driver. See
+  [Swing recorders](rest-api/recorders.md#swing-recorders).
+
 ## 2026.12.30.1
 
 ### Added

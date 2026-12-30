@@ -236,11 +236,11 @@ Fix: use a value such as `http://localhost:9956`.
 
 Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:402`.
 
-### `Recorder driver must be AndroidDriver, ChromeDriver, SapDriver or UiaDriver.` and `Recorder mode must be standard, user32, or coordinate.`
+### `Recorder driver must be AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver.` and `Recorder mode must be standard, user32, or coordinate.`
 
-Cause: the Hub records only through the Android, Chrome, SAP and UIA recorders. Android and Chromium always record in `standard` mode.
+Cause: the Hub records only through the Android, Chrome, SAP, Swing and UIA recorders. Android, Chromium and Swing always record in `standard` mode.
 
-Fix: set `driverParameters.driver` to `AndroidDriver`, `ChromeDriver`, `SapDriver` or `UiaDriver`, and use a supported mode.
+Fix: set `driverParameters.driver` to `AndroidDriver`, `ChromeDriver`, `SapDriver`, `SwingDriver` or `UiaDriver`, and use a supported mode.
 
 Source: `src\G4.Services.Domain.V4\Repositories\RecordingsRepository.cs:413` and `:432`.
 

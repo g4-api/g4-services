@@ -192,9 +192,13 @@ namespace G4.Services.Domain.V4.Recordings
         // through StartRecorder; a SAP Logon they launch is closed by the session, not by the flow.
         internal bool IsSap => DriverName.Equals(value: "SapDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
 
-        // Chromium and Android recorders launch their target (a browser, a device app) through StartRecorder and send
-        // events that are already plugin names; UIA only subscribes to desktop capture and sends raw input.
-        internal bool IsLaunchable => IsChromium || IsAndroid;
+        // Swing recorders report what the user did inside one Java application, already named after plugins.
+        internal bool IsSwing => DriverName.Equals(value: "SwingDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
+
+        // Chromium, Android and Swing recorders take their target (a browser, a device app, a Java application)
+        // through StartRecorder and send events that are already plugin names; UIA only subscribes to desktop capture
+        // and sends raw input.
+        internal bool IsLaunchable => IsChromium || IsAndroid || IsSwing;
 
         #endregion
     }

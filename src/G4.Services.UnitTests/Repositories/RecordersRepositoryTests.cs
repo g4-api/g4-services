@@ -221,6 +221,7 @@ namespace G4.Services.UnitTests.Repositories
         [DataRow("android", "AndroidDriver")]
         [DataRow("chromium", "ChromeDriver")]
         [DataRow("sap", "SapDriver")]
+        [DataRow("swing", "SwingDriver")]
         [DataRow("uia", "UiaDriver")]
         public async Task InvokeRecordingFamilyDriverTestAsync(string kind, string expectedDriver)
         {

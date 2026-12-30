@@ -94,7 +94,7 @@ namespace G4.Services.UnitTests.Recordings
             // Assert: configuration errors are argument failures, distinct from an unknown retained session.
             Assert.Contains(substring: "Authentication is required.", value: missingAuthentication.Message);
             Assert.Contains(substring: "Pre/post scripts are deferred", value: deferredScript.Message);
-            Assert.Contains(substring: "AndroidDriver, ChromeDriver, SapDriver or UiaDriver", value: unsupportedDriver.Message);
+            Assert.Contains(substring: "AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver", value: unsupportedDriver.Message);
             Assert.Contains(substring: "standard mode only", value: unsupportedSapMode.Message);
             Assert.ThrowsExactly<KeyNotFoundException>(action: () => repository.GetStatus(Guid.NewGuid()));
             Assert.ThrowsExactly<KeyNotFoundException>(action: () => repository.GetAutomation(Guid.NewGuid()));

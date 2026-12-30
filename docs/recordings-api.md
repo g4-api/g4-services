@@ -1,7 +1,8 @@
 # Recording Automations
 
 The Hub connects to running G4 recorder services and turns their events into one native G4 automation flow.
-The usual recorder endpoints are UIA on port `9955`, Chromium on port `9956` and Android on port `9958`.
+The usual recorder endpoints are UIA on port `9955`, Chromium on port `9956`, SAP on port `9957`,
+Android on port `9958` and Swing on port `9959`.
 Recording sessions live in memory until the Hub stops; they are not persisted.
 
 | Route | Result |
@@ -28,11 +29,12 @@ The `driverParameters.driver` of each recorder picks how the Hub talks to it:
 | `UiaDriver` | The Hub only subscribes; the recorder captures the whole desktop. | Raw input, which the Hub classifies by `mode`. |
 | Any name that contains `chrome` | The Hub calls `StartRecorder` with the `driverParameters`, which launches a browser, and `StopRecorder` on stop. | Plugin names, such as `InvokeClick`. |
 | `AndroidDriver` | The Hub calls `StartRecorder` with the `driverParameters`, which prepares the device named by `appium:udid` and starts `appium:appPackage`, and `StopRecorder` on stop. | Plugin names, as for Chromium. |
+| `SwingDriver` | The Hub calls `StartRecorder` with the `driverParameters`, which starts or attaches to the Java application in `swing:options`, and `StopRecorder` on stop. | Plugin names. See [Swing recorders](rest-api/recorders.md#swing-recorders). |
 
 For an Android recorder, the `driverParameters` are also what the flow replays with: `driver` is `AndroidDriver`, `driverBinaries` is the Appium server endpoint (for example `http://localhost:4723`), and `capabilities.alwaysMatch` with the `firstMatch` list next to it are the W3C WebDriver new-session capabilities, with every Appium capability under the `appium:` prefix. The Hub passes the whole object to the recorder's `StartRecorder`, which reads `appium:udid`, `appium:appPackage`, `appium:appActivity` and `appium:app`, and copies it into the flow unchanged. The recorders' Android recorder module describes the replay setup.
 
-Chromium and Android always record in `standard` mode. Another driver is refused with
-`Recorder driver must be AndroidDriver, ChromeDriver or UiaDriver.`
+Chromium, Android and Swing always record in `standard` mode. Another driver is refused with
+`Recorder driver must be AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver.`
 
 The Android recorder also sends `InvokeLongClick` and `SwitchActivity`, and the Hub gives each the argument its plugin
 reads:
