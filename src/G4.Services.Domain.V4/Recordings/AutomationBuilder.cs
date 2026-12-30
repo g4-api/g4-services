@@ -429,9 +429,18 @@ namespace G4.Services.Domain.V4.Recordings
 
             // Chromium and Android events arrive pre-mapped to plugins, while UIA events need release classification and
             // text runs. Android chains run target first like Chromium's, so they share the Chromium rule builder.
-            // SAP events are pre-mapped too, but name SAP controls and carry SAP values, so they have their own builder.
+            // SAP and Swing events are pre-mapped too, but carry values of their own plugins, so each has its own builder.
             var isPreMapped = options.IsLaunchable || options.IsSap;
-            Func<JsonObject, JsonObject> newPreMappedRule = options.IsSap ? NewSapRule : NewChromiumRule;
+            Func<JsonObject, JsonObject> newPreMappedRule = NewChromiumRule;
+            if (options.IsSap)
+            {
+                newPreMappedRule = NewSapRule;
+            }
+            else if (options.IsSwing)
+            {
+                newPreMappedRule = NewSwingRule;
+            }
+
             var rules = isPreMapped
                 ? group
                     .Where(predicate: item => ResolveText(value: item.Model["event"]).Length > 0)
@@ -762,13 +771,140 @@ namespace G4.Services.Domain.V4.Recordings
                     break;
             }
 
-            // Name the rule after the SAP control itself. An unnamed control, such as a password field, stays
-            // unnamed: the name of an ancestor, such as the window title, would describe another element.
-            var name = ResolveText(value: GetTriggerNode(model)?["name"]);
-            if (rule["onElement"] is not null && !string.IsNullOrWhiteSpace(value: name))
+            SetControlName(rule, model);
+
+            return rule;
+        }
+
+        // Shapes the SetSwingCell argument: the row by the texts of its cells or by its position, the column and the
+        // new text. The JSON stands first, because the closing braces of the argument cannot follow its own brace.
+        // Texts the engine's CLI parser would cut or expand travel as Base64. An empty text is left out, and the
+        // plugin then empties the cell.
+        private static string NewSwingCellArgument(JsonNode value)
+        {
+            var where = value?["where"] is JsonObject columns
+                ? columns.ToJsonString(options: ArgumentJsonOptions)
+                : string.Empty;
+            var text = ResolveText(value: value?["value"]);
+
+            // One switch covers both texts, so encode both when either of them needs it.
+            var isPlain = TestArgumentValue(value: where) && TestArgumentValue(value: text);
+            if (!isPlain)
             {
-                rule["capabilities"] = new JsonObject { ["elementName"] = name };
+                where = Convert.ToBase64String(inArray: Encoding.UTF8.GetBytes(s: where));
+                text = Convert.ToBase64String(inArray: Encoding.UTF8.GetBytes(s: text));
             }
+
+            // Name the row by its position only when the recorder found no texts that belong to this row alone.
+            var row = (long)GetNumber(value: value?["row"]);
+            var address = where.Length > 0
+                ? "--Where:" + where
+                : "--Row:" + row.ToString(provider: CultureInfo.InvariantCulture);
+            var column = " --Column:" + ResolveText(value: value?["column"]);
+            var textParameter = text.Length > 0
+                ? " --Value:" + text
+                : string.Empty;
+            var base64Switch = isPlain
+                ? string.Empty
+                : " --Base64";
+
+            return "{{$ " + address + column + textParameter + base64Switch + "}}";
+        }
+
+        // Shapes the SendKeys argument of a Swing event: the whole text of a field with the Clear switch when the
+        // field held a text before, or one key together with its modifiers.
+        private static string NewSwingKeysArgument(JsonNode value, string text)
+        {
+            var modifiers = value?["modifiers"] is JsonArray { Count: > 0 } names
+                ? " --Modifier:" + names.ToJsonString(options: ArgumentJsonOptions)
+                : string.Empty;
+            var clear = value?["clear"] is JsonValue flag && flag.TryGetValue(out bool isClear) && isClear
+                ? " --Clear"
+                : string.Empty;
+
+            return "{{$ --Keys:" + text + clear + modifiers + "}}";
+        }
+
+        // Shapes the SelectSwingFiles argument. One path is written as it is, because JSON doubles every backslash
+        // and the rule is meant to be read; several paths, or one that looks like JSON, need the JSON array.
+        private static string NewSwingFilesArgument(JsonNode value)
+        {
+            var paths = value?["paths"] as JsonArray ?? [];
+            var first = paths.Count == 1
+                ? ResolveText(value: paths[0])
+                : string.Empty;
+            var isPlain = first.Length > 0 && !first.StartsWith(value: '[');
+            var text = isPlain
+                ? first
+                : paths.ToJsonString(options: ArgumentJsonOptions);
+
+            return "{{$ --Paths:" + text + "}}";
+        }
+
+        // Maps one event of the Swing recorder to a rule. The recorder names each event after the plugin that replays
+        // it, and the control of the event's chain is the rule's element. The recorder never sends the text of a
+        // password field: it arrives as "***" and is written as it is. An event name this builder does not know
+        // passes through as an element action, so a newer recorder keeps working.
+        private static JsonObject NewSwingRule(JsonObject model)
+        {
+            // Resolve the plugin and the control once; every Swing action addresses the control it happened on.
+            var plugin = ResolveText(value: model["event"]);
+            var rule = NewRule(plugin, model);
+            var value = model["value"];
+            SetLocator(rule, locator: ResolveText(value: model["chain"]?["locator"]));
+
+            // Shape each action's argument according to the plugin contract it targets.
+            switch (plugin)
+            {
+                case "SendKeys":
+                    // The keys parameter cannot be empty, so a field the user emptied is a rule of its own plugin.
+                    var text = ResolveText(value: value?["text"]);
+                    if (text.Length == 0)
+                    {
+                        rule["pluginName"] = "ClearElementContent";
+                        break;
+                    }
+
+                    rule["argument"] = NewSwingKeysArgument(value, text);
+                    break;
+                case "SendKeyboardKey":
+                    rule["argument"] = "{{$ --Key:" + ResolveText(value: value?["key"]) + "}}";
+                    break;
+                case "SelectSwingMenu":
+                    // The switch tells a menu that opens on the control from the menu bar of its window.
+                    var path = (value?["path"] as JsonArray ?? []).ToJsonString(options: ArgumentJsonOptions);
+                    var isContextMenu = value?["isContextMenu"] is JsonValue flag
+                        && flag.TryGetValue(out bool flagValue)
+                        && flagValue;
+                    var menuSwitch = isContextMenu
+                        ? " --ContextMenu"
+                        : string.Empty;
+                    rule["argument"] = "{{$ --Path:" + path + menuSwitch + "}}";
+                    break;
+                case "SetSwingCell":
+                    rule["argument"] = NewSwingCellArgument(value);
+                    break;
+                case "SelectSwingFiles":
+                    rule["argument"] = NewSwingFilesArgument(value);
+                    break;
+                case "SetSwingProperty":
+                    // The value is a number or a flag and keeps its JSON type.
+                    var property = value?["value"]?.ToJsonString() ?? "null";
+                    rule["argument"] = "{{$ --Name:" + ResolveText(value: value?["name"]) + " --Value:" + property + "}}";
+                    break;
+                case "InvokeSwingMethod":
+                    // A method without arguments carries its name only.
+                    var arguments = value?["arguments"] is JsonArray { Count: > 0 } items
+                        ? " --Arguments:" + items.ToJsonString(options: ArgumentJsonOptions)
+                        : string.Empty;
+                    rule["argument"] = "{{$ --Method:" + ResolveText(value: value?["method"]) + arguments + "}}";
+                    break;
+                default:
+                    // Clicks and unknown element actions carry only their target.
+                    break;
+            }
+
+            SetControlName(rule, model);
 
             return rule;
         }
@@ -1325,6 +1461,17 @@ namespace G4.Services.Domain.V4.Recordings
             if (locator.Length > 0)
             {
                 rule["onElement"] = locator;
+            }
+        }
+
+        // Names a rule after the control its event happened on. An unnamed control, such as a password field, stays
+        // unnamed: the name of an ancestor, such as the window title, would describe another element.
+        private static void SetControlName(JsonObject rule, JsonObject model)
+        {
+            var name = ResolveText(value: GetTriggerNode(model)?["name"]);
+            if (rule["onElement"] is not null && !string.IsNullOrWhiteSpace(value: name))
+            {
+                rule["capabilities"] = new JsonObject { ["elementName"] = name };
             }
         }
 

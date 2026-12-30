@@ -20,7 +20,7 @@ own tools through the Hub, so pointing it at the recorder or at the Hub is a cha
 The Hub forwards requests only to registered recorders. The registry is the allow-list of the recorder endpoint.
 
 - `name` is 1 to 64 letters, digits, dashes or underscores. Names are compared without regard to case.
-- `kind` is `uia`, `sap`, `chromium` or `android`.
+- `kind` is `uia`, `sap`, `chromium`, `android` or `swing`.
 - `baseUrl` is an absolute HTTP or HTTPS origin, such as `http://machine-b:9955`. A path or a query is rejected.
 
 The registry lives in memory. Recorders registered through the API last until the Hub restarts. Recorders listed in
@@ -68,9 +68,10 @@ The driver defaults to the one of the recorder's family. A start that names the 
 | `chromium` | `ChromeDriver` | 9956 |
 | `sap` | `SapDriver` | 9957 |
 | `android` | `AndroidDriver` | 9958 |
+| `swing` | `SwingDriver` | 9959 |
 
-The Chromium and Android recorders list every tool, but have not solved the screen and input tools on a browser page
-or a device screen yet. Such a tool answers with a tool result that has `isError` set and says it is not implemented.
+The Chromium, Android and Swing recorders list every tool, but have not solved the screen and input tools on their
+surface yet. Such a tool answers with a tool result that has `isError` set and says it is not implemented.
 The recorder's capabilities report names these tools in `notImplementedTools`. The recording tools work for every
 kind.
 
@@ -125,6 +126,40 @@ HTML viewer or an Office document, Windows file dialogs and external graphics pr
 SAP GUI while a recording is open. Check the flow after recording such a screen. The full list is in the G4 recorders
 documentation:
 [SAP recording messages, Limits](https://github.com/g4-api/g4-recorders/blob/main/docs/events/sap-message.md#limits).
+
+## Swing recorders
+
+A recording on a `swing` recorder covers one Java application, which is one Java process with all of its windows. The
+recorder's agent runs inside the application and names every step after the G4 action that repeats it.
+
+1. The driver defaults to `SwingDriver`. Set `driverParameters.driverBinaries` to the folder or the address of the
+   Swing driver server that replays the flow, for example `http://localhost:5557`.
+2. `driverParameters.capabilities.alwaysMatch` carries `swing:options`. `app` starts an application, and `attach`
+   takes a running one by `processId`, `mainClass` or, on Windows, `windowTitle`. The flow keeps the same options.
+3. The mode is always `standard`.
+4. Stop ends an application that the recording started. One that was already open stays open.
+
+| What the user does | Rule | Argument |
+| --- | --- | --- |
+| Clicks a control, a cell, a node, an entry or a tab | `InvokeClick`, `InvokeDoubleClick` or `InvokeContextClick` | none |
+| Types into a field | `SendKeys` | `{{$ --Keys:<text>}}`, with `--Clear` when the field held a text before |
+| Empties a field | `ClearElementContent` | none |
+| Presses a key with Control, Alt, Shift or Meta | `SendKeys` | `{{$ --Keys:<key> --Modifier:<JSON array>}}` |
+| Presses Enter, Escape or a function key | `SendKeyboardKey` | `{{$ --Key:<key>}}` |
+| Chooses a menu item | `SelectSwingMenu` | `{{$ --Path:<JSON array>}}`, with `--ContextMenu` for a context menu |
+| Edits a table cell | `SetSwingCell` | `{{$ --Where:<JSON object> --Column:<column> --Value:<text>}}`, or `--Row` instead of `--Where` |
+| Moves a slider, a spinner or a divider | `SetSwingProperty` | `{{$ --Name:<name> --Value:<number>}}` |
+| Chooses files in a Swing file chooser | `SelectSwingFiles` | `{{$ --Paths:<path or JSON array>}}` |
+| Opens or closes a tree folder, or closes a window | `InvokeSwingMethod` | `{{$ --Method:<name> --Arguments:<JSON array>}}` |
+
+These rules apply:
+
+1. A process number changes with every start. When you recorded with `attach.processId`, change the option before you
+   run the flow: use `app` to start the application, or `attach.mainClass`.
+2. The recorder replaces the text of a password field with `***`. Replace it before the flow is run.
+3. Drag and drop, the mouse wheel, dialogs of the operating system and JavaFX panels are not recorded. The full list is
+   in the G4 recorders documentation:
+   [Swing recorder events, Limits](https://github.com/g4-api/g4-recorders/blob/main/docs/events/swing-events.md#limits).
 
 ## Errors
 

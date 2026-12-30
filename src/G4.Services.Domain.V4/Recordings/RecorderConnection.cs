@@ -34,6 +34,10 @@ namespace G4.Services.Domain.V4.Recordings
         // Bounds hub startup and browser shutdown so one unresponsive recorder never stalls its API session.
         private const int TransportTimeoutSeconds = 15;
 
+        // Bounds the start of a Swing recorder, which starts a Java application and waits for its first window. The
+        // recorder gives up after 60 seconds itself, and its answer names the reason.
+        private const int SwingStartTimeoutSeconds = 65;
+
         #endregion
 
         #region *** Fields       ***
@@ -312,7 +316,10 @@ namespace G4.Services.Domain.V4.Recordings
         {
             // Bound the happy-path startup rather than introducing a background retry worker.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
-            timeout.CancelAfter(delay: TimeSpan.FromSeconds(seconds: TransportTimeoutSeconds));
+            var startSeconds = Options.IsSwing
+                ? SwingStartTimeoutSeconds
+                : TransportTimeoutSeconds;
+            timeout.CancelAfter(delay: TimeSpan.FromSeconds(seconds: startSeconds));
             try
             {
                 // Open the hub before any launch so the receive handler is live for the first browser event.
