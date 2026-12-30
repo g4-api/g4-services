@@ -10,6 +10,10 @@ All notable user-visible changes to the G4 Hub are listed here. The format follo
   `SetSwingProperty`, `SelectSwingMenu`, `SetSwingCell` and `SelectSwingFiles`. Set `driverParameters.driverBinaries`
   to the folder or the address of the Swing driver server.
 
+### Changed
+
+- The Hub uses `G4.Plugins.Common` and `G4.Plugins.Ui` version `2026.12.29.188`.
+
 ## 2026.12.24.98
 
 ### Added
