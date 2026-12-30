@@ -80,7 +80,7 @@ Set `driverBinaries` to the grid address. A value that starts with `http://` or 
 }
 ```
 
-Source: `g4-abstraction\src\G4.Abstraction.WebDriver\DriverFactory.cs:137-140`, and [the driver table](../../g4-abstraction/docs/drivers.md). The release workflow uses `http://localhost:4444` as the grid address (`GRID_ENDPOINT` in `.github\workflows\release-pipline.yml:205`) and starts the grid with `SE_NODE_MAX_SESSIONS=5`.
+Source: `g4-abstraction\src\G4.Abstraction.WebDriver\DriverFactory.cs:137-140`, and [the driver table](../../g4-abstraction/docs/drivers.md). The release workflow uses `http://localhost:4444` as the grid address (`GRID_ENDPOINT` in `.github\workflows\release-pipeline.yml:205`) and starts the grid with `SE_NODE_MAX_SESSIONS=5`.
 
 Use the address from where the driver runs:
 
@@ -100,7 +100,7 @@ A compose file starts three services. The full text is below. Save it as `docker
 | `worker` | Built from `docker\G4.Services.Worker.Dockerfile` | 9955 | `HUB_URI=http://hub:9944`. No Worker image is published, so compose builds it. |
 | `chrome` | `selenium/standalone-chrome:latest` | 4444 | `shm_size` 2 GB, `SE_NODE_MAX_SESSIONS=5`, `SE_NODE_OVERRIDE_MAX_SESSIONS=true`. |
 
-Image names come from the `publish-hub-docker` job of `.github\workflows\release-pipline.yml`. The grid settings are copied from its "Run Selenium Grid Docker Container" step.
+Image names come from the `publish-hub-docker` job of `.github\workflows\release-pipeline.yml`. The grid settings are copied from its "Run Selenium Grid Docker Container" step.
 
 1. Save the file below as `docker-compose.yml` and open a terminal in that folder (the `docker` folder of the repository).
 2. Run `docker compose up --build`.

@@ -68,8 +68,8 @@ The Hub ships three ways. Pick the one that fits and run it. All three listen on
 | Fact | Source |
 | --- | --- |
 | Target framework `net10.0` | `src\G4.Services.Hub\G4.Services.Hub.csproj:5` |
-| Zip name `g4-hub.v<version>-win-linux-osx-x64.zip` | `.github\workflows\release-pipline.yml` (step "Create Build Artifact") |
-| Docker image `g4api/g4-hub` | `.github\workflows\release-pipline.yml` (job `publish-hub-docker`) |
+| Zip name `g4-hub.v<version>-win-linux-osx-x64.zip` | `.github\workflows\release-pipeline.yml` (step "Create Build Artifact") |
+| Docker image `g4api/g4-hub` | `.github\workflows\release-pipeline.yml` (job `publish-hub-docker`) |
 | Image exposes 9944 and starts `G4.Services.Hub.dll` | `docker\G4.Services.Hub.Dockerfile` |
 
 Next: [Module 2: Ports and CORS](02-ports-and-cors.md)

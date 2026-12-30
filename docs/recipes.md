@@ -326,7 +326,7 @@ Related: [XPath engines](../../uia-driver-server/docs/locators.md#xpath-engines)
 | Fact | Source |
 | --- | --- |
 | `xpathEngine` option and engine names | `uia-driver-server\src\Uia.DriverServer.Domain\SessionsRepository.cs:193-207` |
-| Image `g4api/g4-hub`, grid settings | `.github\workflows\release-pipline.yml` |
+| Image `g4api/g4-hub`, grid settings | `.github\workflows\release-pipeline.yml` |
 | Volume path `/app/data` | `docker\G4.Services.Hub.Dockerfile` |
 | Compose services and `HUB_URI` | [Scale out](scale-out.md#run-everything-with-docker-compose) (compose text is on that page) |
 | Flow, recording and async routes | `src\G4.Services.Hub.Api.V4\Controllers\` (see [REST API guide](rest-api/README.md)) |
