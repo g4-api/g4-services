@@ -2,6 +2,23 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+
+- The Hub uses `G4.Plugins.Common` and `G4.Plugins.Ui` version `2026.12.30.189`. Update the UIA driver server to
+  version `2026.12.30.52` or later together with the Hub: an older Hub types without a pause on the new driver.
+- Every User32 action fails with a clear error when the session has no UIA driver. Before, it did nothing and the
+  rule passed.
+- `SendUser32Keys` and `SendUser32KeyboardKey` fail before a key is pressed when a key, a keyboard layout or a delay
+  is not valid. `SendUser32Keys` also rejects text with a line break; send `Enter` with `SendUser32KeyboardKey`.
+- A User32 delay of `0` means no pause. Without a delay, the pause stays 100 ms.
+
+### Fixed
+
+- `SendUser32KeyboardKey` presses the numeric keypad keys, the left and right modifier keys and `Pause`, and
+  `SendUser32Keys` types the euro sign.
+
 ## 2026.12.30.2
 
 ### Added
