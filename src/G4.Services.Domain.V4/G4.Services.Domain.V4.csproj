@@ -16,10 +16,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="G4.Api" Version="2026.12.14.83" />
-		<PackageReference Include="G4.Plugins" Version="2026.12.29.2" />
-		<PackageReference Include="G4.Plugins.Common" Version="2026.12.29.188" />
-		<PackageReference Include="G4.Plugins.Ui" Version="2026.12.29.188" />
+		<PackageReference Include="G4.Api" Version="2026.12.30.84" />
+		<PackageReference Include="G4.Plugins" Version="2026.12.30.3" />
+		<PackageReference Include="G4.Plugins.Common" Version="2026.12.30.189" />
+		<PackageReference Include="G4.Plugins.Ui" Version="2026.12.30.189" />
 		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
 		<PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
 		<PackageReference Include="Swashbuckle.AspNetCore.Annotations" Version="10.3.1" />
