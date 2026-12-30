@@ -173,6 +173,8 @@ These values are fixed in code, not read from `appsettings.json`. Source: `src\G
 | 9955 | UIA recorder (collision with the Worker) | `g4-recorders\src\G4.Recorders.Uia\appsettings.json:14` |
 | 9956 | Chromium recorder | `g4-recorders\src\G4.Recorders.Chromium\appsettings.json:7` |
 | 9957 | SAP recorder | `g4-recorders\src\G4.Recorders.Sap\appsettings.json:7` |
+| 9958 | Android recorder | `g4-recorders\src\G4.Recorders.Android\appsettings.json` |
+| 9959 | Swing recorder | `g4-recorders\src\G4.Recorders.Swing\appsettings.json` |
 | 4444 | Selenium Grid, as started by the release workflow | `.github\workflows\release-pipeline.yml` (step "Run Selenium Grid Docker Container") |
 | 5555 | UIA driver server | `uia-driver-server\README.md:134` |
 

@@ -46,6 +46,8 @@ A browser tool, such as the G4 designer, can call the Hub only when the Hub allo
    | 9955 | G4 Worker, and also the UIA recorder |
    | 9956 | Chromium recorder |
    | 9957 | SAP recorder |
+   | 9958 | Android recorder |
+   | 9959 | Swing recorder |
    | 4444 | Selenium Grid |
    | 5555 | UIA driver server |
 

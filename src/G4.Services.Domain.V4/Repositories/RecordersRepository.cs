@@ -76,6 +76,7 @@ namespace G4.Services.Domain.V4.Repositories
             [RecorderKinds.Android] = "AndroidDriver",
             [RecorderKinds.Chromium] = "ChromeDriver",
             [RecorderKinds.Sap] = "SapDriver",
+            [RecorderKinds.Swing] = "SwingDriver",
             [RecorderKinds.Uia] = "UiaDriver"
         };
 
@@ -85,6 +86,7 @@ namespace G4.Services.Domain.V4.Repositories
             RecorderKinds.Android,
             RecorderKinds.Chromium,
             RecorderKinds.Sap,
+            RecorderKinds.Swing,
             RecorderKinds.Uia
         };
 

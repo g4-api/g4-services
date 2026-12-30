@@ -410,7 +410,7 @@ namespace G4.Services.Domain.V4.Repositories
             var isUia = recorder.DriverName.Equals(value: "UiaDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
             if (!recorder.IsLaunchable && !isUia && !recorder.IsSap)
             {
-                var message = "Recorder driver must be AndroidDriver, ChromeDriver, SapDriver or UiaDriver.";
+                var message = "Recorder driver must be AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver.";
                 throw new ArgumentException(message, paramName: nameof(recorder));
             }
 
@@ -422,7 +422,7 @@ namespace G4.Services.Domain.V4.Repositories
                 throw new ArgumentException(message, paramName: nameof(recorder));
             }
 
-            // Chromium and Android have no UIA capture modes, so they always record in Standard mode.
+            // Chromium, Android and Swing have no UIA capture modes, so they always record in Standard mode.
             recorder.Mode = recorder.IsLaunchable ? CaptureModes.Standard : recorder.Mode;
             var isModeSupported = recorder.Mode == CaptureModes.Standard
                 || recorder.Mode == CaptureModes.User32
