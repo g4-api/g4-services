@@ -2,6 +2,18 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Flows can automate Java Swing applications. The Hub includes the `SwingDriver` and the actions `InvokeSwingMethod`,
+  `SetSwingProperty`, `SelectSwingMenu`, `SetSwingCell` and `SelectSwingFiles`. Set `driverParameters.driverBinaries`
+  to the folder or the address of the Swing driver server.
+
+### Changed
+
+- The Hub uses `G4.Plugins.Common` and `G4.Plugins.Ui` version `2026.12.29.188`.
+
 ## 2026.12.24.98
 
 ### Added
