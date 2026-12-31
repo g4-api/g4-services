@@ -2,6 +2,20 @@
 
 All notable user-visible changes to the G4 Hub are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+
+- The Hub uses `G4.Api` version `2026.12.31.85`, and `G4.Plugins.Common` and `G4.Plugins.Ui` version `2026.12.31.190`.
+
+### Fixed
+
+- `SendUser32Keys` and `SendUser32KeyboardKey` send long input with short pauses in parts, unless `Sticky` is set. Such
+  input used to run into the command timeout.
+- `SendUser32Keys` and `SendUser32KeyboardKey` name the element that they did not find. They used to report only that
+  the time ran out.
+- `SendUser32KeyboardKey` without a key reports that no key was given, not that the key is unsupported.
+
 ## 2026.12.30.3
 
 ### Changed
