@@ -18,6 +18,30 @@ public sealed class SwingRecordingTests
     // Stands for the locator that the recorder sends for the control of an event.
     private const string ControlLocator = "//JTextField[@name='user']";
 
+    [TestMethod(DisplayName = "Verify that a cell text which the argument cannot carry travels as Base64, together with the texts of its row.")]
+    public void SwingCellBase64Test()
+    {
+        // Act: convert a text that looks like another argument.
+        const string value = """
+            {
+                "column": "Note",
+                "where": {
+                    "Order": "1003"
+                },
+                "value": "keep --Force:this"
+            }
+            """;
+        var argument = NewRules(eventName: "SetSwingCell", value)[0]["argument"].GetValue<string>();
+
+        // Assert: both texts are encoded, because one switch covers both.
+        var where = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"Order":"1003"}"""));
+        var text = Convert.ToBase64String(Encoding.UTF8.GetBytes("keep --Force:this"));
+        Assert.AreEqual(
+            expected: "{{$ --Where:" + where + " --Column:Note --Value:" + text + " --Base64}}",
+            actual: argument
+        );
+    }
+
     [TestMethod(DisplayName = "Verify that every event of the Swing recorder becomes the rule and the argument its plugin reads.")]
     #region *** Data Set ***
     [DataRow("InvokeClick", "{}", "InvokeClick", null)]
@@ -243,30 +267,6 @@ public sealed class SwingRecordingTests
         Assert.AreEqual(
             expected: "CloseBrowser",
             actual: rules[1]["pluginName"].GetValue<string>()
-        );
-    }
-
-    [TestMethod(DisplayName = "Verify that a cell text which the argument cannot carry travels as Base64, together with the texts of its row.")]
-    public void SwingCellBase64Test()
-    {
-        // Act: convert a text that looks like another argument.
-        const string value = """
-            {
-                "column": "Note",
-                "where": {
-                    "Order": "1003"
-                },
-                "value": "keep --Force:this"
-            }
-            """;
-        var argument = NewRules(eventName: "SetSwingCell", value)[0]["argument"].GetValue<string>();
-
-        // Assert: both texts are encoded, because one switch covers both.
-        var where = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"Order":"1003"}"""));
-        var text = Convert.ToBase64String(Encoding.UTF8.GetBytes("keep --Force:this"));
-        Assert.AreEqual(
-            expected: "{{$ --Where:" + where + " --Column:Note --Value:" + text + " --Base64}}",
-            actual: argument
         );
     }
 
