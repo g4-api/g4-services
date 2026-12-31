@@ -410,7 +410,8 @@ namespace G4.Services.Domain.V4.Repositories
             var isUia = recorder.DriverName.Equals(value: "UiaDriver", comparisonType: StringComparison.OrdinalIgnoreCase);
             if (!recorder.IsLaunchable && !isUia && !recorder.IsSap)
             {
-                var message = "Recorder driver must be AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver.";
+                const string message =
+                    "Recorder driver must be AndroidDriver, ChromeDriver, SapDriver, SwingDriver or UiaDriver.";
                 throw new ArgumentException(message, paramName: nameof(recorder));
             }
 

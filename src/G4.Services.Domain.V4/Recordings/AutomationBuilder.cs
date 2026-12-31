@@ -429,9 +429,11 @@ namespace G4.Services.Domain.V4.Recordings
 
             // Chromium and Android events arrive pre-mapped to plugins, while UIA events need release classification and
             // text runs. Android chains run target first like Chromium's, so they share the Chromium rule builder.
-            // SAP and Swing events are pre-mapped too, but carry values of their own plugins, so each has its own builder.
+            // SAP and Swing events are pre-mapped too, but carry values of their own plugins, so each has its builder.
             var isPreMapped = options.IsLaunchable || options.IsSap;
             Func<JsonObject, JsonObject> newPreMappedRule = NewChromiumRule;
+
+            // Replace the default only for the two families whose values need their own arguments.
             if (options.IsSap)
             {
                 newPreMappedRule = NewSapRule;
@@ -771,6 +773,7 @@ namespace G4.Services.Domain.V4.Recordings
                     break;
             }
 
+            // Name the rule last, because only a rule with an element can carry the name of its control.
             SetControlName(rule, model);
 
             return rule;
@@ -811,20 +814,6 @@ namespace G4.Services.Domain.V4.Recordings
             return "{{$ " + address + column + textParameter + base64Switch + "}}";
         }
 
-        // Shapes the SendKeys argument of a Swing event: the whole text of a field with the Clear switch when the
-        // field held a text before, or one key together with its modifiers.
-        private static string NewSwingKeysArgument(JsonNode value, string text)
-        {
-            var modifiers = value?["modifiers"] is JsonArray { Count: > 0 } names
-                ? " --Modifier:" + names.ToJsonString(options: ArgumentJsonOptions)
-                : string.Empty;
-            var clear = value?["clear"] is JsonValue flag && flag.TryGetValue(out bool isClear) && isClear
-                ? " --Clear"
-                : string.Empty;
-
-            return "{{$ --Keys:" + text + clear + modifiers + "}}";
-        }
-
         // Shapes the SelectSwingFiles argument. One path is written as it is, because JSON doubles every backslash
         // and the rule is meant to be read; several paths, or one that looks like JSON, need the JSON array.
         private static string NewSwingFilesArgument(JsonNode value)
@@ -839,6 +828,20 @@ namespace G4.Services.Domain.V4.Recordings
                 : paths.ToJsonString(options: ArgumentJsonOptions);
 
             return "{{$ --Paths:" + text + "}}";
+        }
+
+        // Shapes the SendKeys argument of a Swing event: the whole text of a field with the Clear switch when the
+        // field held a text before, or one key together with its modifiers.
+        private static string NewSwingKeysArgument(JsonNode value, string text)
+        {
+            var modifiers = value?["modifiers"] is JsonArray { Count: > 0 } names
+                ? " --Modifier:" + names.ToJsonString(options: ArgumentJsonOptions)
+                : string.Empty;
+            var clear = value?["clear"] is JsonValue flag && flag.TryGetValue(out bool isClear) && isClear
+                ? " --Clear"
+                : string.Empty;
+
+            return "{{$ --Keys:" + text + clear + modifiers + "}}";
         }
 
         // Maps one event of the Swing recorder to a rule. The recorder names each event after the plugin that replays
@@ -890,7 +893,8 @@ namespace G4.Services.Domain.V4.Recordings
                 case "SetSwingProperty":
                     // The value is a number or a flag and keeps its JSON type.
                     var property = value?["value"]?.ToJsonString() ?? "null";
-                    rule["argument"] = "{{$ --Name:" + ResolveText(value: value?["name"]) + " --Value:" + property + "}}";
+                    var propertyName = ResolveText(value: value?["name"]);
+                    rule["argument"] = "{{$ --Name:" + propertyName + " --Value:" + property + "}}";
                     break;
                 case "InvokeSwingMethod":
                     // A method without arguments carries its name only.
@@ -904,6 +908,7 @@ namespace G4.Services.Domain.V4.Recordings
                     break;
             }
 
+            // Name the rule last, because only a rule with an element can carry the name of its control.
             SetControlName(rule, model);
 
             return rule;
